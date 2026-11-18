@@ -421,7 +421,7 @@ Prefill 包含选中、最短 TTFT、最高有效缓存命中候选。`estimated
 最低命中率的候选，记录其中 TTFT 最短的节点地址、TTFT 和命中 Tokens。`OVER_CAP` 的
 `overCapMs` 等于该候选 TTFT 减去上限，表示至少还需增加多少毫秒预算才能使用缓存亲和。
 没有已建模的更高命中候选时省略超出量。`app.cache.affinity.over.cap.ms` 以 TIMER
-记录该超出量，仅在 `OVER_CAP` 路由提交时上报
+记录 `OVER_CAP` 决策的超出量。
 Prometheus 导出为 `flexlb_app_cache_affinity_over_cap_ms_seconds` 的分布系列，值单位为秒；
 展示毫秒时乘以 1000。选路重试及放弃的选择不产生该指标样本。
 

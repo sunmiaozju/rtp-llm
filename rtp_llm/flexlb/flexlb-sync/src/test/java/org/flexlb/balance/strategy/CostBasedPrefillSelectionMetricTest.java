@@ -64,7 +64,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CostBasedPrefillSelectionMetricTest {
@@ -386,17 +385,6 @@ class CostBasedPrefillSelectionMetricTest {
         try (SelectedRole selected = select()) {
             assertEquals(expectedWorkMs, selected.prefillWorkMs());
         }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"KVCM,true,true", "KVCM,true,false", "KVCM,false,true", "LOCAL_SYNC,true,true",
-            "LOCAL_STANDBY,true,true"})
-    void preparingCandidatesReportsNoMetrics(CacheMatchSource source, boolean querySucceeded, boolean hasMatch) {
-        when(cache.findMatchingEngines(any())).thenReturn(
-                new CacheMatchResult(hasMatch ? Map.of("10.0.0.1:8080@0", new HostCacheMatch(2L, 8L)) : Map.of(),
-                        source, 0L, 100L, querySucceeded));
-        strategy.prepare(context, RoleType.PREFILL, null);
-        verifyNoInteractions(reporter);
     }
 
     @ParameterizedTest
