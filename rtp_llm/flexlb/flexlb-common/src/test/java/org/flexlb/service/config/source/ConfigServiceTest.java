@@ -598,6 +598,22 @@ class ConfigServiceTest {
     }
 
     @Test
+    void runtimeUpdateChangesMaxPrepareWindowAndRejectsZero() {
+        FakeConfigSource source = new FakeConfigSource("Nacos", 200, """
+                {"schemaVersion":3,"requestLifecycle":{"request":{"timeoutMs":60000}}}
+                """);
+        ConfigService service = createService(List.of(environmentSource(Map.of()), source));
+        assertThat(service.loadBalanceConfig().getDispatcher().getMaxPrepareWindow()).isEqualTo(128);
+
+        source.emit("{\"schemaVersion\":3,\"dispatcher\":{\"maxPrepareWindow\":32}}");
+        FlexlbConfig updated = service.loadBalanceConfig();
+        assertThat(updated.getDispatcher().getMaxPrepareWindow()).isEqualTo(32);
+
+        source.emit("{\"schemaVersion\":3,\"dispatcher\":{\"maxPrepareWindow\":0}}");
+        assertThat(service.loadBalanceConfig()).isSameAs(updated);
+    }
+
+    @Test
     void arraysReplaceAsAWholeAndJsonNullIsRejected() {
         FakeConfigSource source = new FakeConfigSource(
                 "Nacos",

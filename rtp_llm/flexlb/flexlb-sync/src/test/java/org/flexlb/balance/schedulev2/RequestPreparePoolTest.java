@@ -20,7 +20,6 @@ import java.util.concurrent.ExecutorService;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -35,14 +34,10 @@ class RequestPreparePoolTest {
             RequestWorkLoadEstimateResult.success(CacheMatchResult.empty(CacheMatchSource.LOCAL_SYNC), List.of());
 
     @Test
-    void queuedTaskSavesTheEstimateBeforePuttingTheRequestBack() {
+    void queuedTaskReturnsItsEstimateToTheMainQueue() {
         ExecutorService executor = mock(ExecutorService.class);
         Request request = request("1");
         when(picker.prepare(request.ctx(), RoleType.PREFILL, "g")).thenReturn(inputs);
-        doAnswer(call -> {
-            assertSame(inputs, request.getWorkLoadEstimate());
-            return null;
-        }).when(mainQueue).addBackAndWake(request);
         try (RequestPreparePool workers = new RequestPreparePool(executor, mainQueue, picker, RoleType.PREFILL)) {
             workers.submit(request, "g");
             assertNull(request.getWorkLoadEstimate());
@@ -51,7 +46,7 @@ class RequestPreparePoolTest {
             ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
             verify(executor).execute(task.capture());
             task.getValue().run();
-            verify(mainQueue).addBackAndWake(request);
+            verify(mainQueue).finishPreparation(request, inputs);
             verify(picker).prepare(request.ctx(), RoleType.PREFILL, "g");
         }
     }
@@ -66,7 +61,8 @@ class RequestPreparePoolTest {
             ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
             verify(executor).execute(task.capture());
             task.getValue().run();
-            verifyNoInteractions(picker, mainQueue);
+            verifyNoInteractions(picker);
+            verify(mainQueue).finishPreparation(request, null);
             assertEquals(Stage.CANCELLED, request.stage());
         }
     }
@@ -81,13 +77,14 @@ class RequestPreparePoolTest {
         try (RequestPreparePool workers =
                 new RequestPreparePool(new DirectExecutorService(), mainQueue, picker, RoleType.PREFILL)) {
             workers.submit(first, "g");
-            assertSame(failure, first.getWorkLoadEstimate().failure());
+            ArgumentCaptor<RequestWorkLoadEstimateResult> result =
+                    ArgumentCaptor.forClass(RequestWorkLoadEstimateResult.class);
+            verify(mainQueue).finishPreparation(org.mockito.ArgumentMatchers.eq(first), result.capture());
+            assertSame(failure, result.getValue().failure());
             assertEquals(0, first.ctx().getMetrics().getPrepareSubmitRejectedCount());
-            verify(mainQueue).addBackAndWake(first);
 
             workers.submit(second, "g");
-            assertSame(inputs, second.getWorkLoadEstimate());
-            verify(mainQueue).addBackAndWake(second);
+            verify(mainQueue).finishPreparation(second, inputs);
         }
     }
 

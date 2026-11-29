@@ -101,20 +101,25 @@ final class MainQueueConsumer {
         if (endpointRegistry.getEndpointCount(prefillRole) == 0) {
             return false;
         }
-        Request request = mainQueue.pollFirst();
-        if (request == null) {
+        FlexlbConfig config = configService.loadBalanceConfig();
+        var work = mainQueue.pollFirst(config.getDispatcher().getMaxPrepareWindow(),
+                config.getDispatcher().getCacheMatchResultTtlMs());
+        if (work == null) {
             return false;
         }
+        Request request = work.request();
         if (request.stage() != Stage.MAIN_WAITING) {
+            if (work.needsPreparation()) {
+                mainQueue.finishPreparation(request, null);
+            }
             return true;
         }
 
         try {
-            FlexlbConfig config = configService.loadBalanceConfig();
             String group = prefillPicker.groupOf(request.ctx());
-            var estimate = request.getWorkLoadEstimate();
+            var estimate = work.estimate();
 
-            if (estimate == null || estimate.expired(config.getDispatcher().getCacheMatchResultTtlMs())) {
+            if (work.needsPreparation()) {
                 startPreparation(request, group);
             } else if (estimate.failure() != null) {
                 request.fail(StrategyErrorType.DISPATCH_FAILED,
@@ -128,6 +133,9 @@ final class MainQueueConsumer {
             request.fail(StrategyErrorType.DISPATCH_FAILED, "main queue consumer interrupted");
         } catch (Throwable failure) {
             request.fail(StrategyErrorType.DISPATCH_FAILED, "prefill selection failed: " + failure.getMessage());
+            if (work.needsPreparation()) {
+                mainQueue.finishPreparation(request, null);
+            }
             Logger.error("V2 prefill selection failed", failure);
         }
         return true;

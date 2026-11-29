@@ -98,6 +98,8 @@ UniConfig 和 Nacos 的内容直接使用同一种配置 JSON，不增加包装�
 请求数上限、KV 百分比预算和请求 KV 需求保持到预留与派发；已派发的请求继续执行。
 环境变量来源只在启动时读取配置。
 
+`dispatcher.maxPrepareWindow` 是[主队列准备窗口](../../design/scheduling/01-autotpm.md#主队列准备窗口)的全局共享名额上限，默认 128，取值为正整数，支持热更新。consumer 每次取请求时读取当前配置。调小后，已占用的名额随任务结束或结果消费逐步释放，有空位后再接纳新的 prepare。
+
 `dispatcher.maxInflightPerPrefillWorker` 不用于淘汰准备阶段的候选。NON_BATCH_V2 在 Prefill 子队列
 出队前读取当前配置，检查并占用在途名额。
 `dispatcher.prefillSubqueueLimitMultiplier` 默认 4；当前路由形态的 Prefill 子队列共享

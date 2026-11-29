@@ -62,6 +62,7 @@ public final class RequestPreparePool implements AutoCloseable {
 
     public void prepareAndAddBack(Request request, String group) {
         if (request.stage() != Stage.MAIN_WAITING) {
+            mainQueue.finishPreparation(request, null);
             return;
         }
 
@@ -72,10 +73,7 @@ public final class RequestPreparePool implements AutoCloseable {
             estimate = RequestWorkLoadEstimateResult.failed(failure);
         }
 
-        if (request.stage() == Stage.MAIN_WAITING) {
-            request.setWorkLoadEstimate(estimate);
-            mainQueue.addBackAndWake(request);
-        }
+        mainQueue.finishPreparation(request, estimate);
     }
 
     @Override

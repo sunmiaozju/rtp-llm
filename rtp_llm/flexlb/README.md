@@ -83,7 +83,8 @@ numeric enums, and trailing JSON. Only explicitly allowlisted retired fields are
 | `dispatcher.type` | `NON_BATCH_V2` (default and only mode). `BATCH` and `NON_BATCH` are rejected. |
 | `dispatcher.maxInflightPerPrefillWorker` | Positive request count, default 2. |
 | `dispatcher.dispatchStarvationThresholdMs` | Accepted for compatibility; no longer affects dispatch. |
-| `dispatcher.cacheMatchResultTtlMs` | NON_BATCH_V2: default 30000 ms; positive; hot-reloadable. |
+| `dispatcher.maxPrepareWindow` | NON_BATCH_V2: default 128; positive; hot-reloadable. Caps total preparing and queued-estimate requests in `MainQueue`. |
+| `dispatcher.cacheMatchResultTtlMs` | NON_BATCH_V2: default 30000 ms (with ±15% per-result jitter); positive; hot-reloadable. |
 | Prefill ownership | Work remains tracked until authoritative completion, safe rollback or retirement. PDFUSION has no distinct Prefill-completion signal, so its ownership lasts through request termination. |
 | Queued requests on Worker retirement | Requests still owned by the Worker subqueue return to the global queue for route selection after their old route reservations are released. They retain their original priority, queue order and deadline. Requests whose dispatch ownership has already transferred follow delivery settlement. |
 | `requestLifecycle.request.timeoutMs` | Required positive integer; maximum request inactivity in milliseconds, renewed by matching Engine request status. No default. |
