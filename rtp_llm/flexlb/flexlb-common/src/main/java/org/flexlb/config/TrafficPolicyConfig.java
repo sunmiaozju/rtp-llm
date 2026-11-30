@@ -2,6 +2,7 @@ package org.flexlb.config;
 
 import lombok.Getter;
 import lombok.Setter;
+import org.flexlb.dao.constraint.InputTokenRange;
 import org.flexlb.dao.loadbalance.Request;
 
 import java.nio.charset.StandardCharsets;
@@ -131,7 +132,7 @@ public final class TrafficPolicyConfig {
     @Setter
     public static final class Match {
         private List<String> apiKeys = new ArrayList<>();
-        private InputTokens inputTokens;
+        private InputTokenRange inputTokens;
 
         private boolean hasConstraint() {
             return (apiKeys != null && !apiKeys.isEmpty()) || inputTokens != null;
@@ -163,32 +164,6 @@ public final class TrafficPolicyConfig {
                 return false;
             }
             return inputTokens == null || inputTokens.matches(request.getSeqLen());
-        }
-    }
-
-    @Getter
-    @Setter
-    public static final class InputTokens {
-        private Long min;
-        private Long max;
-
-        private void validate(String path) {
-            if (min == null && max == null) {
-                throw new ConfigValidationException(path, "min or max is required");
-            }
-            if (min != null && min < 0) {
-                throw new ConfigValidationException(path + ".min", "must be non-negative");
-            }
-            if (max != null && max < 0) {
-                throw new ConfigValidationException(path + ".max", "must be non-negative");
-            }
-            if (min != null && max != null && min > max) {
-                throw new ConfigValidationException(path, "min must not exceed max");
-            }
-        }
-
-        private boolean matches(long value) {
-            return (min == null || value >= min) && (max == null || value <= max);
         }
     }
 

@@ -164,7 +164,7 @@ public class EngineSyncRunner implements Runnable {
                 String workerIpPort = host.getLogicalIpPort();
                 String site = host.getSite();
 
-                WorkerStatus workerStatus = getOrCreateWorkerStatus(workerIpPort, host);
+                WorkerStatus workerStatus = getOrCreateWorkerStatus(host);
 
                 if (!workerStatus.isActiveGeneration()) {
                     logger.debug(
@@ -302,11 +302,12 @@ public class EngineSyncRunner implements Runnable {
         }
     }
 
-    private WorkerStatus getOrCreateWorkerStatus(String workerIpPort, WorkerHost host) {
+    private WorkerStatus getOrCreateWorkerStatus(WorkerHost host) {
+        String workerIpPort = host.getLogicalIpPort();
         String group = host.getGroup();
         while (true) {
-            WorkerStatus workerStatus = workerDirectory.currentOrDiscover(roleType, workerIpPort,
-                    () -> createWorkerStatus(workerIpPort, host));
+            WorkerStatus workerStatus =
+                    workerDirectory.currentOrDiscover(roleType, workerIpPort, () -> createWorkerStatus(host));
 
             EndpointRegistry.DetachedGeneration endpointToRetire = null;
             RoleType generationRole = null;
@@ -358,11 +359,10 @@ public class EngineSyncRunner implements Runnable {
         }
     }
 
-    private WorkerStatus createWorkerStatus(String workerIpPort, WorkerHost host) {
-        WorkerStatus discovered = WorkerStatus.createDiscovered(roleType, host.getGroup(), host.getIp(),
-                host.getHttpPort(), host.getGrpcPort(), host.getSite(), host.getDeploymentName(), host.getEngineIndex(),
-                host.getMultiEngineNum(), host.isPp0RoutingEnabled());
-        logger.info("Created WorkerStatus generation {} for worker: {}", discovered.getGenerationId(), workerIpPort);
+    private WorkerStatus createWorkerStatus(WorkerHost host) {
+        WorkerStatus discovered = WorkerStatus.createDiscovered(roleType, host);
+        logger.info("Created WorkerStatus generation {} for worker: {}", discovered.getGenerationId(),
+                host.getLogicalIpPort());
         return discovered;
     }
 

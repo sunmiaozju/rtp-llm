@@ -29,7 +29,7 @@ public class DecodeSelector {
         this.workerDirectory = workerDirectory;
     }
 
-    public SelectedDecode select(BalanceContext context, String group) {
+    public SelectedDecode select(BalanceContext context, String group, String decodePoolAddress) {
         var directory = workerDirectory.decodeRoutingEntries();
         int workerCount = directory.size();
         if (workerCount == 0) {
@@ -44,7 +44,7 @@ public class DecodeSelector {
         double lowestCost = Double.POSITIVE_INFINITY;
         for (var entry : directory) {
             WorkerStatus status = entry.getValue().getStatus();
-            if (group != null && !group.equals(status.topologySnapshot().group())) {
+            if (!matchesGroupAndPool(status.topologySnapshot(), group, decodePoolAddress)) {
                 continue;
             }
 
@@ -72,8 +72,8 @@ public class DecodeSelector {
             if (emptyWorkers.isEmpty() && lowestCostWorkers.isEmpty()) {
                 if (hadLowestCostWorkers) {
                     // 最低分节点所在的 DP 组不完整，完整组里可能还有能接单的节点。
-                    return selectForDpFallBack(context, group, directory, dpGroups, emptyWorkers, lowestCostWorkers,
-                            requirement);
+                    return selectForDpFallBack(context, group, decodePoolAddress, directory, dpGroups, emptyWorkers,
+                            lowestCostWorkers, requirement);
                 }
                 removeIncompleteDpWorkers(fullWorkers, dpGroups);
             }
@@ -83,6 +83,7 @@ public class DecodeSelector {
 
     private SelectedDecode selectForDpFallBack(BalanceContext context,
                                                String group,
+                                               String decodePoolAddress,
                                                List<Map.Entry<String, DecodeEndpoint>> directory,
                                                Map<String, DpGroupMembers> dpGroups,
                                                List<Map.Entry<String, DecodeEndpoint>> emptyWorkers,
@@ -92,7 +93,7 @@ public class DecodeSelector {
         double lowestCost = Double.POSITIVE_INFINITY;
         for (var entry : directory) {
             WorkerStatus status = entry.getValue().getStatus();
-            if (group != null && !group.equals(status.topologySnapshot().group())) {
+            if (!matchesGroupAndPool(status.topologySnapshot(), group, decodePoolAddress)) {
                 continue;
             }
             var engine = status.committedEngineObservation();
@@ -104,6 +105,13 @@ public class DecodeSelector {
                     lowestCost);
         }
         return chooseFromCandidates(context, emptyWorkers, lowestCostWorkers, fullWorkers, lowestCost, requirement);
+    }
+
+    private static boolean matchesGroupAndPool(WorkerStatus.TopologySnapshot worker,
+                                               String group,
+                                               String decodePoolAddress) {
+        return (group == null || group.equals(worker.group()))
+                && (decodePoolAddress == null || decodePoolAddress.equals(worker.sourceEndpointAddress()));
     }
 
     private double collectCandidate(Map.Entry<String, DecodeEndpoint> entry,

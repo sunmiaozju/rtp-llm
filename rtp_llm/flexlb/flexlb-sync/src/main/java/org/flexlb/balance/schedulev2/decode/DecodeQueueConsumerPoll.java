@@ -6,7 +6,7 @@ import org.flexlb.util.Logger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 /**
  * 启动时创建固定数量的 Decode 消费线程，关闭时唤醒并等待消费者归还未发布资源。
@@ -22,17 +22,24 @@ public final class DecodeQueueConsumerPoll {
     private boolean closed;
 
     public DecodeQueueConsumerPoll(int count,
-                                   DecodeQueue queue,
+                                   List<DecodeQueue> queues,
                                    PlacementAvailability placementAvailability,
-                                   Supplier<DecodeQueueConsumer> consumerFactory) {
+                                   Function<DecodeQueue, DecodeQueueConsumer> consumerFactory) {
         this.placementAvailability = placementAvailability;
         this.availabilityListener = event -> {};
-        for (int i = 0; i < count; i++) {
-            DecodeQueueConsumer consumer = consumerFactory.get();
-            consumers.add(consumer);
-            Thread thread = new Thread(consumer, "flexlb-v2-decode-consumer-" + (i + 1));
-            thread.setDaemon(true);
-            threads.add(thread);
+        if (count < queues.size()) {
+            throw new IllegalArgumentException("dispatcher.decodeQueueThreads (" + count
+                    + ") must provide at least one consumer per decode bucket (" + queues.size() + ")");
+        }
+        for (int i = 0; i < queues.size(); i++) {
+            int threadCount = count / queues.size() + (i < count % queues.size() ? 1 : 0);
+            for (int j = 0; j < threadCount; j++) {
+                DecodeQueueConsumer consumer = consumerFactory.apply(queues.get(i));
+                consumers.add(consumer);
+                Thread thread = new Thread(consumer, "flexlb-v2-decode-consumer-" + (threads.size() + 1));
+                thread.setDaemon(true);
+                threads.add(thread);
+            }
         }
     }
 

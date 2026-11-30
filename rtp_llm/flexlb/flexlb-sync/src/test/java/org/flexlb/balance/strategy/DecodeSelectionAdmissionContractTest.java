@@ -61,7 +61,7 @@ class DecodeSelectionAdmissionContractTest {
 
             for (long requestId = 100L; requestId < 106L; requestId++) {
                 BalanceContext context = fixture.context(requestId);
-                SelectedDecode result = fixture.strategy.select(context, null);
+                SelectedDecode result = fixture.strategy.select(context, null, null);
                 assertNotNull(result);
                 assertFalse(result.allCandidatesFull());
                 assertEquals(FREE_IP, result.endpoint().getIp());
@@ -84,7 +84,7 @@ class DecodeSelectionAdmissionContractTest {
             Map<String, Integer> selectedCounts = new HashMap<>();
 
             for (long requestId = 200L; requestId < 206L; requestId++) {
-                SelectedDecode result = fixture.strategy.select(fixture.context(requestId), null);
+                SelectedDecode result = fixture.strategy.select(fixture.context(requestId), null, null);
                 assertNotNull(result);
                 assertFalse(result.allCandidatesFull());
                 selectedCounts.merge(result.endpoint().getIp(), 1, Integer::sum);

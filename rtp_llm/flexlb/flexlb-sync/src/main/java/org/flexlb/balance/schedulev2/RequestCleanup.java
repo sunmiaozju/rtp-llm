@@ -1,7 +1,7 @@
 package org.flexlb.balance.schedulev2;
 
 import org.flexlb.balance.scheduler.QueueCapacity;
-import org.flexlb.balance.schedulev2.decode.DecodeQueue;
+import org.flexlb.balance.schedulev2.decode.DecodeQueueBucket;
 import org.flexlb.balance.schedulev2.main.MainQueue;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueue;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry;
@@ -9,6 +9,8 @@ import org.flexlb.balance.schedulev2.request.Request;
 import org.flexlb.balance.schedulev2.request.RequestTable;
 import org.flexlb.balance.schedulev2.request.Stage;
 import org.flexlb.dao.route.RoleType;
+
+import java.util.List;
 
 /**
  * 归还请求占用的队列名额和计数。新链路里所有归还都走这里，每一项都只会归还一次。
@@ -19,18 +21,18 @@ public final class RequestCleanup {
     private final MainQueue mainQueue;
     private final QueueCapacity queueCapacity;
     private final PrefillQueueRegistry prefillQueues;
-    private final DecodeQueue decodeQueue;
+    private final List<DecodeQueueBucket> decodeBuckets;
 
     public RequestCleanup(RequestTable requestTable,
                           MainQueue mainQueue,
                           QueueCapacity queueCapacity,
                           PrefillQueueRegistry prefillQueues,
-                          DecodeQueue decodeQueue) {
+                          List<DecodeQueueBucket> decodeBuckets) {
         this.requestTable = requestTable;
         this.mainQueue = mainQueue;
         this.queueCapacity = queueCapacity;
         this.prefillQueues = prefillQueues;
-        this.decodeQueue = decodeQueue;
+        this.decodeBuckets = decodeBuckets;
     }
 
     /**
@@ -46,7 +48,9 @@ public final class RequestCleanup {
             prefillQueue.removeWaiting(request);
             prefillQueue.removeDispatched(request);
         }
-        decodeQueue.removeWaiting(request);
+        if (!decodeBuckets.isEmpty()) {
+            DecodeQueueBucket.queueFor(decodeBuckets, request).removeWaiting(request);
+        }
         releaseQueueSlot(request);
         queueCapacity.decreaseTotalQueueCount(request.future());
         requestTable.remove(request);

@@ -129,7 +129,7 @@ public class RoutingServiceDiscovery implements ServiceDiscovery {
             for (int engineIndex = 0; engineIndex < multiEngineNum; engineIndex++) {
                 normalizedHosts.add(new WorkerHost(host.getIp(), httpPort, grpcPort, httpPort + 5,
                         workerStatusBasePort + engineIndex, host.getSite(), endpoint.getGroup(),
-                        host.getDeploymentName(), engineIndex, multiEngineNum, endpoint.isPp0RoutingEnabled()));
+                        host.getDeploymentName(), engineIndex, multiEngineNum, endpoint.isPp0RoutingEnabled(), endpoint.getAddress()));
             }
         }
         return normalizedHosts;

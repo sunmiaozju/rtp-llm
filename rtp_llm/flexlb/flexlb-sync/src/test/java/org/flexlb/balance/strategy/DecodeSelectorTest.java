@@ -104,6 +104,14 @@ class DecodeSelectorTest {
         return createDecodeRegistry(decodeStatuses);
     }
 
+    private WorkerStatus poolWorker(String ip, String pool, WorkerStatusPB.Builder response) {
+        var topology = new WorkerStatus.TopologySnapshot("inference", ip, 8080, 9090, "site", "deployment", 0, 1, pool);
+        WorkerStatus worker = WorkerStatus.createDiscovered(RoleType.DECODE, topology, false);
+        StrategyTestSupport.publish(worker, response);
+        decodeStatuses.put(worker.getLogicalIpPort(), worker);
+        return worker;
+    }
+
     private DecodeSelector availableStrategy(EndpointRegistry registry) {
         return new DecodeSelector(new WorkerDirectory(registry));
     }
@@ -226,6 +234,28 @@ class DecodeSelectorTest {
             var selected = selectEndpoint(new DecodeSelector(directory), context(100L, 1_001L), "routing-a");
             assertSame(decodeEndpoint(registry, independent.getLogicalIpPort()), selected);
             Mockito.verify(entries, Mockito.times(2)).iterator();
+        } finally {
+            registry.close();
+        }
+    }
+
+    @Test
+    void dpRescanCannotBorrowAnotherPoolsRankOrSelectItsIdleWorker() {
+        var rank = StrategyTestSupport.response(RoleType.DECODE, true, 10_000L, 10_000L, 1L)
+                .setDpMasterAddress("10.0.0.1")
+                .setDpSize(2)
+                .setRunningQueryLen(1);
+        poolWorker("127.0.0.1", "short", rank.setDpRank(0));
+        poolWorker("127.0.0.2", "long", rank.setDpRank(1));
+        poolWorker("127.0.0.3", "long", StrategyTestSupport.response(RoleType.DECODE, true, 10_000L, 10_000L, 1L));
+        var independent = poolWorker("127.0.0.4", "short",
+                StrategyTestSupport.response(RoleType.DECODE, true, 8_000L, 10_000L, 1L).setRunningQueryLen(1));
+        EndpointRegistry registry = decodeRegistry();
+        try {
+            var selector = availableStrategy(registry);
+            assertEquals(independent.getLogicalIpPort(),
+                    selector.select(context(100L, 1L), "inference", "short").endpoint().ipPort());
+            assertNull(selector.select(context(100L, 2L), "inference", "missing-pool"));
         } finally {
             registry.close();
         }
@@ -360,7 +390,7 @@ class DecodeSelectorTest {
         reserveQueued(decodeEndpoint(registry, "127.0.0.2:8080"), 92L, 0L, 200L, 50);
         DecodeSelector strategy = availableStrategy(registry);
         for (int i = 0; i < 4; i++) {
-            var selected = strategy.select(context(100L, 1_001L + i), null);
+            var selected = strategy.select(context(100L, 1_001L + i), null, null);
             assertTrue(selected.allCandidatesFull());
             assertTrue(List.of("127.0.0.1", "127.0.0.2").contains(selected.endpoint().getIp()));
         }
@@ -419,7 +449,7 @@ class DecodeSelectorTest {
             WorkerDirectory directory = Mockito.mock(WorkerDirectory.class);
             Mockito.when(directory.decodeRoutingEntries()).thenReturn(entries);
             var context = context(40L, 1_001L);
-            var selected = new DecodeSelector(directory).select(context, null);
+            var selected = new DecodeSelector(directory).select(context, null, null);
 
             assertFalse(selected.selectedAsEmpty());
             assertFalse(selected.allCandidatesFull());
@@ -472,7 +502,7 @@ class DecodeSelectorTest {
         reserveQueued(decodeEndpoint(registry, "127.0.0.2:8080"), 92L, 0L, 0L, 50);
         reserveQueued(decodeEndpoint(registry, "127.0.0.2:8080"), 93L, 0L, 0L, 50);
 
-        var selected = availableStrategy(registry).select(context(100L, 1_001L), null);
+        var selected = availableStrategy(registry).select(context(100L, 1_001L), null, null);
 
         assertTrue(selected.allCandidatesFull());
         assertTrue(List.of("127.0.0.1", "127.0.0.2").contains(selected.endpoint().getIp()));
@@ -489,7 +519,7 @@ class DecodeSelectorTest {
         DecodeSelector decodeSelector = availableStrategy(registry);
         BalanceContext balanceContext = context(500, 2_000L);
 
-        var selected = decodeSelector.select(balanceContext, null);
+        var selected = decodeSelector.select(balanceContext, null, null);
 
         assertFalse(selected.allCandidatesFull());
         assertEquals("127.0.0.2", selected.endpoint().getIp());
@@ -505,7 +535,7 @@ class DecodeSelectorTest {
         BalanceContext context = context(257L, 3_050L);
         context.getRequest().setMaxNewTokens(1);
 
-        var selected = strategy.select(context, null);
+        var selected = strategy.select(context, null, null);
         assertFalse(selected.selectedAsEmpty());
         assertTrue(selected.allCandidatesFull());
         var request = context.getDecodeRequirement();
@@ -596,7 +626,7 @@ class DecodeSelectorTest {
         DecodeSelector strategy = availableStrategy(registry);
         for (int index = 0; index < 10; index++) {
             long requestId = 123L + index;
-            var selected = strategy.select(context(100L, requestId), null);
+            var selected = strategy.select(context(100L, requestId), null, null);
             assertNotNull(selected);
             assertFalse(selected.allCandidatesFull());
             assertTrue(List.of("127.0.0.1", "127.0.0.2").contains(selected.endpoint().getIp()));
@@ -617,7 +647,7 @@ class DecodeSelectorTest {
         DecodeSelector strategy = availableStrategy(registry);
         for (long requestId = 200L; requestId < 204L; requestId++) {
             BalanceContext context = context(200L, requestId);
-            var selected = strategy.select(context, null);
+            var selected = strategy.select(context, null, null);
             assertNotNull(selected);
             assertTrue(selected.allCandidatesFull());
             assertEquals("DECODE_ALL_CANDIDATES_FULL", context.selectionReason(RoleType.DECODE));
@@ -691,7 +721,7 @@ class DecodeSelectorTest {
         registerWorker("127.0.0.2", 20_000L, 20_000L);
         BalanceContext context = context(500L, 991L);
         context.getRequest().setMaxNewTokens(10_000);
-        SelectedDecode selected = availableStrategy(decodeRegistry()).select(context, null);
+        SelectedDecode selected = availableStrategy(decodeRegistry()).select(context, null, null);
         assertNotNull(selected);
         assertEquals(empty.getLogicalIpPort(), selected.endpoint().ipPort());
         assertTrue(selected.selectedAsEmpty());
@@ -750,7 +780,7 @@ class DecodeSelectorTest {
     }
 
     private static DecodeEndpoint selectEndpoint(DecodeSelector strategy, BalanceContext context, String group) {
-        SelectedDecode result = strategy.select(context, group);
+        SelectedDecode result = strategy.select(context, group, null);
         return result == null ? null : result.endpoint();
     }
 }

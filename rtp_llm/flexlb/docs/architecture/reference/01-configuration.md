@@ -360,3 +360,28 @@ Local Standby 等行为字段会被拒绝，并提示迁移到 `FLEXLB_CONFIG`�
 Bean 创建时使用；动态 `FLEXLB_CONFIG` 更新不会改变模型拓扑。服务发现 provider 仍通过
 `DiscoveryConfig` 的运行参数 getter 读取当前 `FlexlbConfig.serviceDiscovery`，因此不需要
 把运行参数复制回 topology JSON。
+
+### Decode 按输入长度分桶
+
+P/D 分离部署可以在同一组的 `role_endpoints[]` 条目中使用 `decode_endpoint`（单池），或改用 `decode_buckets`（分桶），不能同时配置。示例为一个共享 P 和两个通过 VipServer 发现的 D 池：
+
+```json
+{
+  "role_endpoints": [{
+    "group": "inference",
+    "prefill_endpoint": {"address": "prefill", "discovery": {"type": "vipserver"}},
+    "decode_buckets": [
+      {"name": "short", "constraints": [{"type": "INPUT_TOKENS", "max": 8191}], "endpoint": {"address": "decode-short", "discovery": {"type": "vipserver"}}},
+      {"name": "long", "endpoint": {"address": "decode-long", "discovery": {"type": "vipserver"}}}
+    ]
+  }]
+}
+```
+
+`decode_buckets` 中每个桶（包括最后一桶）都必须填写 `name`，不能是空字符串或纯空白，同一 group 内不能重名。旧的 `decode_endpoint` 不需要填写 `name`。
+
+每个桶的 `constraints` 是条件列表：请求须满足列表里的**全部条件**才命中该桶。多个桶都命中时取配置靠前的桶。普通桶至少有一项条件；最后一桶省略 `constraints` 或写 `[]`，接收其余请求。
+
+每项条件必须有 `type`。目前支持 `INPUT_TOKENS`：按 `Schedule.seq_len` 匹配，`min`、`max` 均含边界，至少指定一端。上例中 8191 走短池，8192 走长池；`max_new_tokens` 和缓存命中量不参与判断。每台 D 机器属于唯一的服务地址，需要一起工作的 DP ranks 应部署在同一池。
+
+`dispatcher.decodeQueueThreads` 是**整实例**的 D 消费线程数，未填写时取 JVM 可见处理器数。启动时在各桶均分，余数按配置顺序每桶多分一个：48 个线程、两个桶是 24/24，49 个线程是 25/24。线程数少于桶数时不能启动。每个桶独立等待与重试；不借用其他池的线程、节点或抢占对象。[AutoTPM 调度说明](../../design/scheduling/01-autotpm.md)区分了 D 池隔离和上游仍共享的 P 名额。

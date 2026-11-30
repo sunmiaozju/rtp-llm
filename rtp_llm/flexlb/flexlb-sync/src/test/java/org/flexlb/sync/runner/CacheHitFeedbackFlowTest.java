@@ -5,7 +5,6 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.flexlb.balance.endpoint.EndpointRegistry;
-import org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry;
 import org.flexlb.balance.strategy.CostBasedPrefillStrategy;
 import org.flexlb.balance.strategy.EndpointRoundRobin;
 import org.flexlb.cache.domain.CacheMatchResult;
@@ -110,9 +109,7 @@ class CacheHitFeedbackFlowTest {
         config.getRouter().getRoles().getPrefill().setCacheAffinity(affinity);
         ConfigService configs = mock(ConfigService.class);
         when(configs.loadBalanceConfig()).thenReturn(config);
-        registry = new EndpointRegistry(configs, RunnerTestSupport.eventSink(),
-                mock(org.flexlb.service.monitor.BatchSchedulerReporter.class),
-                new org.flexlb.balance.scheduler.PlacementAvailability(), new PrefillQueueRegistry(), mock(org.flexlb.service.monitor.RequestSchedulerReporter.class));
+        registry = RunnerTestSupport.endpointRegistry(configs);
         directory = new WorkerDirectory(registry);
         worker = RunnerTestSupport.discovered(RoleType.PREFILL, "group", "10.0.0.1", 8080, 8081, "test");
         directory.currentOrDiscover(RoleType.PREFILL, worker.getLogicalIpPort(), () -> worker);

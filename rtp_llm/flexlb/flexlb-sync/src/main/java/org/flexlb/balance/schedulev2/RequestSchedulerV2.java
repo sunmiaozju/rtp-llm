@@ -8,7 +8,7 @@ import org.flexlb.balance.scheduler.PlacementAvailability;
 import org.flexlb.balance.scheduler.QueueCapacity;
 import org.flexlb.balance.scheduler.RequestState;
 import org.flexlb.balance.scheduler.SchedulerErrorMessages;
-import org.flexlb.balance.schedulev2.decode.DecodeQueue;
+import org.flexlb.balance.schedulev2.decode.DecodeQueueBucket;
 import org.flexlb.balance.schedulev2.decode.DecodeQueueConsumer;
 import org.flexlb.balance.schedulev2.decode.DecodeQueueConsumerPoll;
 import org.flexlb.balance.schedulev2.main.MainQueue;
@@ -25,6 +25,7 @@ import org.flexlb.config.ModelMetaConfig;
 import org.flexlb.dao.BalanceContext;
 import org.flexlb.dao.loadbalance.Response;
 import org.flexlb.dao.loadbalance.StrategyErrorType;
+import org.flexlb.dao.route.EndpointBucket;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.service.monitor.V2QueueReporter;
 import org.springframework.context.annotation.Lazy;
@@ -58,7 +59,8 @@ public class RequestSchedulerV2 {
     private final RequestTable requestTable = new RequestTable();
     private final MainQueue mainQueue;
     private final PrefillQueueRegistry prefillQueues;
-    private final DecodeQueue decodeQueue;
+    private final List<DecodeQueueBucket> decodeBuckets;
+    private final List<String> decodePoolNames;
     private final RequestCleanup cleanup;
     private final PrefillPublishCheck prefillCheck;
     private final MainQueueConsumerPool mainQueueConsumerPool;
@@ -93,16 +95,17 @@ public class RequestSchedulerV2 {
         this.mainQueue =
                 new MainQueue(queueCapacity, dispatcher.getMainQueueConsumerThreads(), priorityOrdering, queueReporter);
         this.prefillQueues = prefillQueues;
-        this.decodeQueue = new DecodeQueue(priorityOrdering);
-        this.cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, prefillQueues, decodeQueue);
+        this.decodeBuckets = DecodeQueueBucket.create(modelMetaConfig, priorityOrdering);
+        this.decodePoolNames = modelMetaConfig.decodeBuckets().stream().map(EndpointBucket::getName).toList();
+        this.cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, prefillQueues, decodeBuckets);
         this.mainQueueConsumerPool = new MainQueueConsumerPool(mainQueue, dispatcher, cleanup, queueCapacity,
                 endpointRegistry, placementAvailability, configService, router, prefillStrategy, prefillQueues,
                 prefillRole, queueReporter);
         Runnable capacityWake = () -> {};
-        this.decodeQueueConsumerPoll =
-                new DecodeQueueConsumerPoll(configService.loadBalanceConfig().getDispatcher().getDecodeQueueThreads(),
-                        decodeQueue, placementAvailability, () -> new DecodeQueueConsumer(decodeQueue, cleanup,
-                                decodeSelector, preemptionCoordinator, prefillCheck, queueReporter, capacityWake));
+        var decodeQueues = decodeBuckets.stream().map(DecodeQueueBucket::queue).toList();
+        this.decodeQueueConsumerPoll = new DecodeQueueConsumerPoll(dispatcher.getDecodeQueueThreads(), decodeQueues,
+                placementAvailability, queue -> new DecodeQueueConsumer(queue, cleanup, decodeSelector,
+                        preemptionCoordinator, prefillCheck, queueReporter, capacityWake));
         this.deadlineTimer = new ScheduledThreadPoolExecutor(1, task -> {
             Thread thread = new Thread(task, "flexlb-v2-deadline");
             thread.setDaemon(true);
@@ -194,7 +197,7 @@ public class RequestSchedulerV2 {
             }
             return;
         }
-        decodeQueue.addWaiting(request);
+        DecodeQueueBucket.queueFor(decodeBuckets, request).addWaiting(request);
     }
 
     /**
@@ -247,7 +250,7 @@ public class RequestSchedulerV2 {
                         .stream()
                         .map(entry -> entry.endpoint().ipPort())
                         .toList();
-        queueReporter.sample(requestTable, endpoints);
+        queueReporter.sample(requestTable, endpoints, decodePoolNames);
         queueReporter.samplePrefillInflight(prefillQueues.list(),
                 configService.loadBalanceConfig().getDispatcher().getMaxInflightPerPrefillWorker());
     }

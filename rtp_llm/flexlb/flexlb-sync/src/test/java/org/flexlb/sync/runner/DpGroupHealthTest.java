@@ -83,7 +83,7 @@ class DpGroupHealthTest {
                 assertEquals(rank + 2, candidates(directory, role).size());
                 if (rank < size - 1) {
                     assertEquals(other.getLogicalIpPort(),
-                            decodeSelector.select(context, "default").endpoint().ipPort());
+                            decodeSelector.select(context, "default", null).endpoint().ipPort());
                 }
             } else {
                 assertEquals(rank == size - 1 ? size + 1 : 1, candidates(directory, role).size());

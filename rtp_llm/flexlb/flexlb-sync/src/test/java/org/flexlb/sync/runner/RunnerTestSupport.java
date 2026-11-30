@@ -4,6 +4,7 @@ import org.flexlb.balance.endpoint.EndpointRegistry;
 import org.flexlb.balance.endpoint.WorkerEndpoint;
 import org.flexlb.balance.scheduler.EndpointEventHandler;
 import org.flexlb.balance.scheduler.PlacementAvailability;
+import org.flexlb.balance.scheduler.RequestRegistry;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry;
 import org.flexlb.config.ConfigService;
 import org.flexlb.dao.master.WorkerStatus;
@@ -12,25 +13,21 @@ import org.flexlb.engine.grpc.EngineRpcService.WorkerStatusPB;
 import org.flexlb.service.grpc.EngineStatusConverter;
 import org.flexlb.service.grpc.WorkerStatusPBs;
 import org.flexlb.service.monitor.BatchSchedulerReporter;
+import org.flexlb.service.monitor.RequestSchedulerReporter;
 import org.mockito.Mockito;
 
 /** Package-local fixtures for the frozen status/endpoint composition boundary. */
 public final class RunnerTestSupport {
 
-    private static final EndpointEventHandler NOOP_EVENT_SINK =
-            org.flexlb.balance.endpoint.EndpointTestSupport.noopEventSink();
-
     private RunnerTestSupport() {
     }
 
-    public static EndpointEventHandler eventSink() {
-        return NOOP_EVENT_SINK;
-    }
-
     public static EndpointRegistry endpointRegistry(ConfigService configService) {
-        return new EndpointRegistry(configService, NOOP_EVENT_SINK, Mockito.mock(BatchSchedulerReporter.class),
-                new PlacementAvailability(), new PrefillQueueRegistry(),
-                org.mockito.Mockito.mock(org.flexlb.service.monitor.RequestSchedulerReporter.class));
+        var queues = new PrefillQueueRegistry();
+        var reporter = Mockito.mock(RequestSchedulerReporter.class);
+        var events = new EndpointEventHandler(Mockito.mock(RequestRegistry.class), queues, configService, reporter);
+        return new EndpointRegistry(configService, events, Mockito.mock(BatchSchedulerReporter.class),
+                new PlacementAvailability(), queues, reporter);
     }
 
     public static WorkerStatus discovered(RoleType role, String group, String ip, int port, int grpcPort, String site) {

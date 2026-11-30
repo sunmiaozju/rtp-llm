@@ -37,8 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 该请求的 Decode 选择、预占、permit、发布和归还都由本线程执行；失败后只归还 Decode 预占，
  * 保留 Prefill 名额等待集群容量变化，再重新选择 Decode。发布成功后由引擎上报回收两端资源。
  * <p>
- * 当前部署只有一个 Decode group，所有请求共享同一组 Decode 节点。消费者可持有请求等待该组容量恢复，
- * 不需要为其他 group 留出线程。若部署多个 group，须避免一个 group 占满消费者，阻塞其他 group 的请求。
+ * 消费者只从绑定的队列取请求，并在该队列的 Decode 池内重试。
  */
 public final class DecodeQueueConsumer implements Runnable {
 
@@ -146,7 +145,7 @@ public final class DecodeQueueConsumer implements Runnable {
     }
 
     private AttemptResult selectAndPublish(Request request, String group) {
-        SelectedDecode selected = decodeSelector.select(request.ctx(), group);
+        SelectedDecode selected = decodeSelector.select(request.ctx(), group, decodeQueue.getDecodePoolAddress());
         if (selected == null) {
             queueReporter.blocked(request, Stage.DECODE_WAITING, QueueBlockReason.NO_AVAILABLE_DECODE, "all");
             return AttemptResult.WAIT;
@@ -245,8 +244,7 @@ public final class DecodeQueueConsumer implements Runnable {
             }
             cleanup.releasePublished(request);
             for (DecodeEndpoint.DecodeRequestView victim : choice.preemptedRequests()) {
-                queueReporter.decodePreempted(request.priority(), victim.priority(), victim.phase(),
-                        choice.endpoint().ipPort());
+                queueReporter.decodePreempted(request, victim.priority(), victim.phase());
             }
             return true;
         }

@@ -84,9 +84,7 @@ final class StrategyTestSupport {
                                           RoleType role,
                                           String address,
                                           WorkerStatus source) {
-        WorkerStatus status = WorkerStatus.createDiscovered(role, source.getGroup(), source.getIp(), source.getPort(),
-                source.getGrpcPort(), source.getSite(), source.getDeploymentName(), source.getEngineIndex(),
-                source.getMultiEngineNum(), false);
+        WorkerStatus status = WorkerStatus.createDiscovered(role, source.topologySnapshot(), source.isPp0RoutingEnabled());
         WorkerStatus.StatusObservation observation =
                 status.bindStatusObservation(
                         source.committedEngineObservation(),

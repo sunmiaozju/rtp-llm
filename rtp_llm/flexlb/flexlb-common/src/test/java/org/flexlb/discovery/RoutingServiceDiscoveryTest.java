@@ -135,6 +135,8 @@ class RoutingServiceDiscoveryTest {
         List<WorkerHost> hosts = discovery.getHosts(endpoint);
 
         assertEquals(2, hosts.size());
+        assertEquals(List.of("static-service", "static-service"),
+                hosts.stream().map(WorkerHost::getSourceEndpointAddress).toList());
         assertIterableEquals(List.of(0, 1), hosts.stream().map(WorkerHost::getEngineIndex).toList());
         assertIterableEquals(List.of(18002, 18003),
                 hosts.stream().map(WorkerHost::getWorkerStatusPort).toList());
