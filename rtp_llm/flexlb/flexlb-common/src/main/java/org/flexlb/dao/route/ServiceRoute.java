@@ -9,14 +9,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 @Data
 public class ServiceRoute {
 
-    private List<GroupRoleEndPoint> roleEndpoints = new ArrayList<>();
+    private List<GroupRoleEndpoint> roleEndpoints = new ArrayList<>();
 
     @JsonProperty("kvcm")
     private KvcmConfig kvcm;
@@ -34,10 +33,11 @@ public class ServiceRoute {
     private Boolean loadBalance;
 
     @JsonProperty("role_endpoints")
-    public void setRoleEndpoints(List<GroupRoleEndPoint> roleEndpoints) {
+    public void setRoleEndpoints(List<GroupRoleEndpoint> roleEndpoints) {
         this.roleEndpoints = roleEndpoints == null ? new ArrayList<>() : roleEndpoints;
-        for (GroupRoleEndPoint roleEndpoint : this.roleEndpoints) {
+        for (GroupRoleEndpoint roleEndpoint : this.roleEndpoints) {
             if (roleEndpoint != null) {
+                roleEndpoint.validateDecodeBuckets();
                 roleEndpoint.applyGroupToEndpoints();
             }
         }
@@ -45,16 +45,21 @@ public class ServiceRoute {
 
     public List<Pair<String, Endpoint>> getAllEndpointsWithGroup(RoleType roleType) {
         List<Pair<String, Endpoint>> endpoints = new ArrayList<>();
-        for (GroupRoleEndPoint groupRoleEndPoint : roleEndpoints) {
-            Endpoint endpoint = groupRoleEndPoint.getRoleEndpoint(roleType);
-            endpoints.add(Pair.of(groupRoleEndPoint.getGroup(), endpoint));
+        for (GroupRoleEndpoint groupRoleEndPoint : roleEndpoints) {
+            List<Endpoint> roleEndpoints = groupRoleEndPoint.getRoleEndpoints(roleType);
+            if (roleEndpoints.isEmpty()) {
+                endpoints.add(Pair.of(groupRoleEndPoint.getGroup(), null));
+            }
+            for (Endpoint endpoint : roleEndpoints) {
+                endpoints.add(Pair.of(groupRoleEndPoint.getGroup(), endpoint));
+            }
         }
         return endpoints;
     }
 
     public List<Endpoint> getAllEndpoints() {
         List<Endpoint> allEndpoints = new ArrayList<>();
-        for (GroupRoleEndPoint groupRoleEndPoint : roleEndpoints) {
+        for (GroupRoleEndpoint groupRoleEndPoint : roleEndpoints) {
             List<Endpoint> endpointList = groupRoleEndPoint.getAllEndpoints();
             allEndpoints.addAll(endpointList);
         }
@@ -63,17 +68,16 @@ public class ServiceRoute {
 
     public List<Endpoint> getRoleEndpoints(RoleType roleType) {
         List<Endpoint> returnRoleEndpoints = new ArrayList<>();
-        roleEndpoints.stream()
-                .map(groupRoleEndPoint -> groupRoleEndPoint.getRoleEndpoint(roleType))
-                .filter(Objects::nonNull)
-                .forEach(returnRoleEndpoints::add);
+        for (GroupRoleEndpoint group : roleEndpoints) {
+            returnRoleEndpoints.addAll(group.getRoleEndpoints(roleType));
+        }
         return returnRoleEndpoints;
     }
 
     public List<RoleType> getAllRoleTypes() {
         Set<RoleType> roleTypes = new HashSet<>();
         roleEndpoints.stream()
-                .map(GroupRoleEndPoint::getRoleTypes)
+                .map(GroupRoleEndpoint::getRoleTypes)
                 .flatMap(List::stream)
                 .forEach(roleTypes::add);
         return new ArrayList<>(roleTypes);

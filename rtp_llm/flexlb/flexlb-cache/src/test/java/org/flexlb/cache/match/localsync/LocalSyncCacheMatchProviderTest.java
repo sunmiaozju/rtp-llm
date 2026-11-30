@@ -43,7 +43,7 @@ class LocalSyncCacheMatchProviderTest {
                 localSync(modelMetaConfig(false)));
         verify(addressResolver).subscribe(provider);
 
-        provider.onAddressUpdate(List.of(new WorkerHost("10.0.0.1", 8080)));
+        provider.onAddressUpdate(List.of(WorkerHost.of("10.0.0.1", 8080)));
 
         verify(kvCacheManager).removeStaleEngineCaches(List.of("10.0.0.1:8080"));
     }

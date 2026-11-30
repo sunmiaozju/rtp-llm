@@ -48,45 +48,7 @@ public class WorkerHost {
     private final String group;
     /** Deployment name reported by service discovery. */
     private final String deploymentName;
-
-    /**
-     * Full constructor
-     *
-     * @param ip             Host IP address
-     * @param httpPort       HTTP port
-     * @param grpcPort       gRPC port
-     * @param httpServerPort C++ HTTP service port
-     * @param site           Data center/site information
-     * @param group          Worker group name
-     */
-    public WorkerHost(String ip, int httpPort, int grpcPort, int httpServerPort, String site, String group) {
-        this(ip, httpPort, grpcPort, httpServerPort, grpcPort, site, group, "");
-    }
-
-    public WorkerHost(String ip, int httpPort, int grpcPort, int httpServerPort,
-                      String site, String group, String deploymentName) {
-        this(ip, httpPort, grpcPort, httpServerPort, grpcPort, site, group, deploymentName);
-    }
-
-    public WorkerHost(String ip, int httpPort, int grpcPort, int httpServerPort, int workerStatusPort,
-                      String site, String group, String deploymentName) {
-        this(ip, httpPort, grpcPort, httpServerPort, workerStatusPort,
-                site, group, deploymentName, 0, 1);
-    }
-
-    public WorkerHost(String ip,
-                      int httpPort,
-                      int grpcPort,
-                      int httpServerPort,
-                      int workerStatusPort,
-                      String site,
-                      String group,
-                      String deploymentName,
-                      int engineIndex,
-                      int multiEngineNum) {
-        this(ip, httpPort, grpcPort, httpServerPort, workerStatusPort, site, group, deploymentName, engineIndex,
-                multiEngineNum, false);
-    }
+    private final String sourceEndpointAddress;
 
     public WorkerHost(String ip,
                       int httpPort,
@@ -98,7 +60,8 @@ public class WorkerHost {
                       String deploymentName,
                       int engineIndex,
                       int multiEngineNum,
-                      boolean pp0RoutingEnabled) {
+                      boolean pp0RoutingEnabled,
+                      String sourceEndpointAddress) {
         this.ip = ip;
         this.httpPort = httpPort;
         this.grpcPort = grpcPort;
@@ -111,27 +74,7 @@ public class WorkerHost {
         this.site = site != null ? site : "";
         this.group = group != null ? group : "";
         this.deploymentName = deploymentName != null ? deploymentName : "";
-    }
-
-    /**
-     * Simplified constructor (for service discovery scenarios)
-     *
-     * @param ip   Host IP address
-     * @param port Main port
-     * @param site Data center/site information
-     */
-    public WorkerHost(String ip, int port, String site) {
-        this(ip, port, port + 1, port + 5, site, "");
-    }
-
-    /**
-     * Minimal constructor (for basic service discovery scenarios)
-     *
-     * @param ip   Host IP address
-     * @param port Main port
-     */
-    public WorkerHost(String ip, int port) {
-        this(ip, port, "");
+        this.sourceEndpointAddress = sourceEndpointAddress;
     }
 
     /**
@@ -173,16 +116,16 @@ public class WorkerHost {
      * @return WorkerHost instance
      */
     public static WorkerHost of(String ip, int port) {
-        return new WorkerHost(ip, port);
+        return of(ip, port, "", "");
     }
 
     /** Create a discovered host while preserving the site reported by the discovery service. */
     public static WorkerHost of(String ip, int port, String site) {
-        return new WorkerHost(ip, port, site);
+        return of(ip, port, site, "");
     }
 
     public static WorkerHost of(String ip, int port, String site, String deploymentName) {
-        return new WorkerHost(ip, port, port + 1, port + 5, site, "", deploymentName);
+        return new WorkerHost(ip, port, port + 1, port + 5, port + 1, site, "", deploymentName, 0, 1, false, null);
     }
 
 }

@@ -4,8 +4,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.flexlb.dao.route.Endpoint;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.KvcmConfig;
 import org.flexlb.dao.route.OptimizerConfig;
+import org.flexlb.dao.route.RoleType;
 import org.flexlb.dao.route.ServiceRoute;
 import org.flexlb.discovery.RoutingServiceDiscovery;
 import org.springframework.context.annotation.Bean;
@@ -39,17 +41,34 @@ public class ModelServiceConfiguration {
             throw new IllegalArgumentException("MODEL_SERVICE_CONFIG role_endpoints must not be empty");
         }
 
-        var endpoints = serviceRoute.getAllEndpoints();
-        if (CollectionUtils.isEmpty(endpoints)) {
+        if (serviceRoute.getAllRoleTypes().isEmpty()) {
             throw new IllegalArgumentException("MODEL_SERVICE_CONFIG must contain at least one role endpoint");
         }
-        for (Endpoint endpoint : endpoints) {
-            validateEngineEndpointConfiguration(endpoint);
-            serviceDiscovery.validate(endpoint);
+        for (GroupRoleEndpoint group : serviceRoute.getRoleEndpoints()) {
+            for (RoleType role : group.getRoleTypes()) {
+                validateRoleEndpoints(group, role, serviceDiscovery);
+            }
         }
 
         validateKvcm(serviceRoute.getKvcm(), serviceDiscovery);
         validateOptimizer(serviceRoute.getOptimizer(), serviceDiscovery);
+    }
+
+    private void validateRoleEndpoints(GroupRoleEndpoint group, RoleType role, RoutingServiceDiscovery discovery) {
+        var endpoints = group.getRoleEndpoints(role);
+        for (int index = 0; index < endpoints.size(); index++) {
+            Endpoint endpoint = endpoints.get(index);
+            try {
+                validateEngineEndpointConfiguration(endpoint);
+                discovery.validate(endpoint);
+            } catch (IllegalArgumentException error) {
+                if (role == RoleType.DECODE && group.getDecodeBuckets() != null) {
+                    throw new IllegalArgumentException("decode_buckets[" + index + "].endpoint: " + error.getMessage(),
+                            error);
+                }
+                throw error;
+            }
+        }
     }
 
     private void validateEngineEndpointConfiguration(Endpoint endpoint) {

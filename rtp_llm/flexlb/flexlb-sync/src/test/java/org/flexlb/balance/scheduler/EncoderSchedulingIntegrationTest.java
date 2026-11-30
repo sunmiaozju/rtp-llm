@@ -95,8 +95,8 @@ class EncoderSchedulingIntegrationTest {
         worker("second", 8002, true, "group", 0, Map.of(), 0, 0);
         when(directory.endpointAddressView(RoleType.ENCODER)).thenReturn(List.of("first", "second"));
         WorkerStatus firstStatus = first.getStatus();
-        when(firstStatus.topologySnapshot()).thenReturn(
-                new WorkerStatus.TopologySnapshot("group", "first", 8001, 8002, "site", null, 1, 2));
+        when(firstStatus.topologySnapshot())
+                .thenReturn(new WorkerStatus.TopologySnapshot("group", "first", 8001, 8002, "site", null, 1, 2, null));
         WorkerStatus.EngineObservation firstEngine = firstStatus.committedEngineObservation();
         BalanceContext selectedRequest = context(1, 100, 0L);
         doAnswer(call -> {
@@ -411,8 +411,8 @@ class EncoderSchedulingIntegrationTest {
         when(status.getIp()).thenReturn(ip);
         when(status.getPort()).thenReturn(port);
         when(status.getLogicalIpPort()).thenReturn(ip + ":" + port);
-        when(status.topologySnapshot()).thenReturn(
-                new WorkerStatus.TopologySnapshot(group, ip, port, port + 1, "site"));
+        when(status.topologySnapshot())
+                .thenReturn(new WorkerStatus.TopologySnapshot(group, ip, port, port + 1, "site", null, 0, 1, null));
         when(status.committedEngineObservation()).thenReturn(engine);
         when(engine.availableKvCacheTokens()).thenReturn(availableKv);
         when(engine.runningTaskList()).thenReturn(tasks);

@@ -122,8 +122,8 @@ class EncoderStrategyTest {
         when(endpoint.getStatus()).thenReturn(status);
         when(endpoint.pendingEncoderRequestCount()).thenReturn(pending);
         when(status.isAlive()).thenReturn(alive);
-        when(status.topologySnapshot()).thenReturn(new WorkerStatus.TopologySnapshot(
-                "group", address, port, port + 1, "site"));
+        when(status.topologySnapshot()).thenReturn(
+                new WorkerStatus.TopologySnapshot("group", address, port, port + 1, "site", null, 0, 1, null));
         when(status.committedEngineObservation()).thenReturn(engine);
         when(engine.availableKvCacheTokens()).thenReturn(kv);
         when(engine.runningQueryLen()).thenReturn(running);

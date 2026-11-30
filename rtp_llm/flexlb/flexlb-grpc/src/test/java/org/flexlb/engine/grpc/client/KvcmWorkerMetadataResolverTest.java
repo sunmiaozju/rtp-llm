@@ -7,7 +7,7 @@ import org.flexlb.config.ModelMetaConfig;
 import org.flexlb.dao.master.WorkerStatus;
 import org.flexlb.dao.master.WorkerStatusProvider;
 import org.flexlb.dao.route.Endpoint;
-import org.flexlb.dao.route.GroupRoleEndPoint;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.KvcmConfig;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.dao.route.ServiceRoute;
@@ -115,7 +115,7 @@ class KvcmWorkerMetadataResolverTest {
         Endpoint endpoint = new Endpoint();
         endpoint.setAddress("v-prefill");
 
-        GroupRoleEndPoint group = new GroupRoleEndPoint();
+        GroupRoleEndpoint group = new GroupRoleEndpoint();
         group.setGroup("default");
         group.setPrefillEndpoint(endpoint);
 

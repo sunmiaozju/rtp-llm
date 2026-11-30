@@ -5,8 +5,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.flexlb.config.CacheMatchConfiguration;
 import org.flexlb.dao.master.WorkerStatus;
 import org.flexlb.dao.master.WorkerStatusProvider;
-import org.flexlb.dao.route.Endpoint;
-import org.flexlb.dao.route.GroupRoleEndPoint;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.KvcmConfig;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.dao.route.ServiceRoute;
@@ -76,14 +75,9 @@ public class KvcmWorkerMetadataResolver {
 
         boolean namespaceChanged = false;
         boolean queryTypeChanged = false;
-        for (GroupRoleEndPoint roleEndpoints : serviceRoute.getRoleEndpoints()) {
+        for (GroupRoleEndpoint roleEndpoints : serviceRoute.getRoleEndpoints()) {
             String group = StringUtils.defaultString(roleEndpoints.getGroup());
-            for (RoleType roleType : RoleType.values()) {
-                Endpoint endpoint = roleEndpoints.getRoleEndpoint(roleType);
-                if (endpoint == null) {
-                    continue;
-                }
-
+            for (RoleType roleType : roleEndpoints.getRoleTypes()) {
                 ResolvedWorkerMetadata metadata =
                         resolveWorkerMetadata(workerStatusProvider.getWorkerStatuses(roleType, group));
                 if (configuredNamespace == null && metadata.namespace() != null) {

@@ -235,30 +235,24 @@ public class LocalStandbyCacheManager {
 
     private long estimateHbmBlockCapacity() {
         long totalCapacity = 0;
-        for (RoleType roleType : serviceRoute.getAllRoleTypes()) {
-            totalCapacity += addRoleCapacity(roleType);
+        for (var roleEndpoints : serviceRoute.getRoleEndpoints()) {
+            String group = StringUtils.defaultString(roleEndpoints.getGroup());
+            // 同一 group 的 Decode 状态已包含所有桶的节点，按桶累加会重复计算容量。
+            for (RoleType roleType : roleEndpoints.getRoleTypes()) {
+                totalCapacity += roleCapacity(roleType, group);
+            }
         }
         return totalCapacity;
     }
 
-    private long addRoleCapacity(RoleType roleType) {
+    private long roleCapacity(RoleType roleType, String group) {
+        Collection<WorkerStatus> workerStatuses = workerStatusProvider.getWorkerStatuses(roleType, group);
+        if (workerStatuses == null) {
+            return 0;
+        }
         long roleCapacity = 0;
-        for (var endpointWithGroup : serviceRoute.getAllEndpointsWithGroup(roleType)) {
-            if (endpointWithGroup.getRight() == null) {
-                continue;
-            }
-            String group = StringUtils.defaultString(endpointWithGroup.getLeft());
-            Collection<WorkerStatus> workerStatuses = workerStatusProvider.getWorkerStatuses(roleType, group);
-            if (workerStatuses == null) {
-                continue;
-            }
-            for (WorkerStatus workerStatus : workerStatuses) {
-                long workerCapacity = calculateWorkerBlockCapacity(workerStatus);
-                if (workerCapacity <= 0) {
-                    continue;
-                }
-                roleCapacity += workerCapacity;
-            }
+        for (WorkerStatus workerStatus : workerStatuses) {
+            roleCapacity += calculateWorkerBlockCapacity(workerStatus);
         }
         return roleCapacity;
     }

@@ -235,8 +235,8 @@ class WorkerAddressServiceTest {
         second.setGroup("group-b");
         second.setWorkerStatusPort(18002);
         configure(first, second);
-        WorkerHost a = new WorkerHost("10.0.0.1", 8080, 8081, 8085, "site", "group-a");
-        WorkerHost b = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "site", "group-b", "");
+        WorkerHost a = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 8081, "site", "group-a", "", 0, 1, false, null);
+        WorkerHost b = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "site", "group-b", "", 0, 1, false, null);
         when(serviceDiscovery.getHosts(first)).thenReturn(List.of(a), List.of());
         when(serviceDiscovery.getHosts(second)).thenReturn(List.of(b), List.of());
 
@@ -252,8 +252,8 @@ class WorkerAddressServiceTest {
         second.setGroup("group-b");
         second.setWorkerStatusPort(18002);
         configure(first, second);
-        WorkerHost a = new WorkerHost("10.0.0.1", 8080, 8081, 8085, "site", "group-a");
-        WorkerHost b = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "site", "group-b", "");
+        WorkerHost a = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 8081, "site", "group-a", "", 0, 1, false, null);
+        WorkerHost b = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "site", "group-b", "", 0, 1, false, null);
         when(serviceDiscovery.getHosts(first)).thenReturn(List.of(), List.of(), List.of(), List.of(a));
         when(serviceDiscovery.getHosts(second)).thenReturn(List.of(), List.of(b));
 

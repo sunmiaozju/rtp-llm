@@ -10,10 +10,11 @@ import org.flexlb.dao.master.CacheStatus;
 import org.flexlb.dao.master.WorkerStatus;
 import org.flexlb.dao.master.WorkerStatusProvider;
 import org.flexlb.dao.route.Endpoint;
-import org.flexlb.dao.route.GroupRoleEndPoint;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.KvcmConfig;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.dao.route.ServiceRoute;
+import org.flexlb.service.config.parser.ModelServiceConfigParser;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
@@ -178,6 +179,33 @@ class LocalStandbyCacheManagerTest {
     }
 
     @Test
+    void countsDecodeWorkersOnceWhenTwoBucketsShareTheTrafficGroup() {
+        ServiceRoute route = ModelServiceConfigParser
+                .parse("""
+                        {"kvcm":{"address":"cache"}, "role_endpoints":[{"group":"default",
+                         "prefill_endpoint":{"address":"p","discovery":{"type":"vipserver"}},
+                         "decode_buckets":[
+                           {"constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
+                           {"endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}
+                         ]}]}
+                        """);
+        var cacheStatus = CacheStatus.builder().totalKvCache(32_768).blockSize(128).build();
+        WorkerStatusProvider provider = (role, group) -> role == RoleType.DECODE
+                ? List.of(workerStatus("10.0.0.2", 8080, role, true, cacheStatus),
+                        workerStatus("10.0.0.3", 8080, role, true, cacheStatus))
+                : List.of();
+        var configuration =
+                kvcm(new ModelMetaConfig(route), config -> config.getLocalStandby().setCapacityMultiplier(10.0));
+        var manager = new LocalStandbyCacheManager(configuration, provider, mock(CacheMetricsReporter.class));
+        try {
+            manager.refreshCapacityLimits();
+            assertEquals(5_120, manager.maximumEntryCount());
+        } finally {
+            manager.shutdown();
+        }
+    }
+
+    @Test
     void capsAggregateWorkerEstimatesAtGlobalMaximum() {
         WorkerStatusProvider workerStatusProvider = mock(WorkerStatusProvider.class);
         WorkerStatus worker1 = workerWithCacheCapacity("10.0.0.1", 8080, 10_000, 100);
@@ -249,7 +277,7 @@ class LocalStandbyCacheManagerTest {
 
         ServiceRoute route = new ServiceRoute();
         route.setKvcm(kvcmTopology);
-        GroupRoleEndPoint roleEndpoint = new GroupRoleEndPoint();
+        GroupRoleEndpoint roleEndpoint = new GroupRoleEndpoint();
         roleEndpoint.setGroup("default");
         roleEndpoint.setPrefillEndpoint(new Endpoint());
         route.setRoleEndpoints(List.of(roleEndpoint));

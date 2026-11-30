@@ -3,7 +3,7 @@ package org.flexlb.config;
 import org.flexlb.dao.route.OptimizerConfig;
 import org.flexlb.dao.route.ServiceRoute;
 import org.flexlb.discovery.ServiceDiscoveryType;
-import org.flexlb.util.JsonUtils;
+import org.flexlb.service.config.parser.ModelServiceConfigParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -51,6 +51,23 @@ class ModelServiceConfigurationTest {
                     assertThat(endpoint.getWorkerStatusPort()).isEqualTo(18002);
                     assertThat(endpoint.getMultiEngineNum()).isEqualTo(1);
                 });
+    }
+
+    @Test
+    void validatesDiscoveryForEveryDecodeBucket() {
+        String config = """
+                {"role_endpoints":[{"group":"default","decode_buckets":[
+                  {"constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"short",
+                   "discovery":{"type":"static-env","hosts":["127.0.0.1:8080"]}}},
+                  {"endpoint":{"address":"long"}}
+                ]}]}
+                """;
+
+        withModelConfig(config).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("decode_buckets[1].endpoint")
+                    .hasStackTraceContaining("discovery must be configured for address: long");
+        });
     }
 
     @Test
@@ -237,7 +254,7 @@ class ModelServiceConfigurationTest {
     }
 
     private ApplicationContextRunner withModelConfig(String configJson) {
-        ServiceRoute serviceRoute = JsonUtils.toObject(configJson, ServiceRoute.class);
+        ServiceRoute serviceRoute = ModelServiceConfigParser.parse(configJson);
         ConfigService configService = mock(ConfigService.class);
         when(configService.modelServiceConfig()).thenReturn(serviceRoute);
         return contextRunner.withBean(ConfigService.class, () -> configService);
