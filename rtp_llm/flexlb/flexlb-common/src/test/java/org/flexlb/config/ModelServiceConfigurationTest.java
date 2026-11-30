@@ -57,9 +57,9 @@ class ModelServiceConfigurationTest {
     void validatesDiscoveryForEveryDecodeBucket() {
         String config = """
                 {"role_endpoints":[{"group":"default","decode_buckets":[
-                  {"constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"short",
+                  {"name":"short","constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"short",
                    "discovery":{"type":"static-env","hosts":["127.0.0.1:8080"]}}},
-                  {"endpoint":{"address":"long"}}
+                  {"name":"long","endpoint":{"address":"long"}}
                 ]}]}
                 """;
 

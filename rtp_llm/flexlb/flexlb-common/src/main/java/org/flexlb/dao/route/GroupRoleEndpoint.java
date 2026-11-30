@@ -7,7 +7,9 @@ import lombok.Data;
 import org.flexlb.dao.constraint.BucketConstraint;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 @Data
@@ -51,11 +53,19 @@ public class GroupRoleEndpoint {
         if (decodeBuckets.isEmpty()) {
             throw new IllegalArgumentException("decode_buckets must not be empty");
         }
+        Set<String> bucketNames = new HashSet<>();
         for (int index = 0; index < decodeBuckets.size(); index++) {
             EndpointBucket bucket = decodeBuckets.get(index);
             String path = "decode_buckets[" + index + "]";
             if (bucket == null || bucket.getEndpoint() == null) {
                 throw new IllegalArgumentException(path + ".endpoint must be configured");
+            }
+            String name = bucket.getName();
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException(path + ".name must not be blank");
+            }
+            if (!bucketNames.add(name)) {
+                throw new IllegalArgumentException(path + ".name must be unique within the group: " + name);
             }
             List<BucketConstraint> constraints = bucket.getConstraints();
             String constraintsPath = path + ".constraints";

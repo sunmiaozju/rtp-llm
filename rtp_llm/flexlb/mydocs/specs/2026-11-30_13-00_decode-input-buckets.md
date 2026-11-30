@@ -18,14 +18,15 @@ Prefill（P）仍从全部合法候选中选择。需要独立 Decode（D）时�
     "group": "inference",
     "prefill_endpoint": {"address": "p", "discovery": {"type": "vipserver"}},
     "decode_buckets": [
-      {"constraints": [{"type": "INPUT_TOKENS", "max": 8191}], "endpoint": {"address": "d-short", "discovery": {"type": "vipserver"}}},
-      {"endpoint": {"address": "d-long", "discovery": {"type": "vipserver"}}}
+      {"name": "short", "constraints": [{"type": "INPUT_TOKENS", "max": 8191}], "endpoint": {"address": "d-short", "discovery": {"type": "vipserver"}}},
+      {"name": "long", "endpoint": {"address": "d-long", "discovery": {"type": "vipserver"}}}
     ]
   }]
 }
 ```
 
-- `EndpointBucket` 包含 `constraints` 列表和 `endpoint`，不限定角色。桶内所有条件须同时满足；桶之间按配置顺序取第一个命中项。条件的 `type` 决定实现，目前 `INPUT_TOKENS` 匹配请求的 `seq_len`，不按缓存命中量或 `max_new_tokens` 分类。上例中 `8191` 走 `d-short`，`8192` 走 `d-long`。实际容量检查仍用未取整的原始需求。
+- `EndpointBucket` 包含 `name`、`constraints` 列表和 `endpoint`。每个显式桶都必须有非空白名称，且在同一 group 内唯一。旧的 `decode_endpoint` 配置不需要名称。
+- 桶内所有条件须同时满足；桶之间按配置顺序取第一个命中项。条件的 `type` 决定实现，目前 `INPUT_TOKENS` 匹配请求的 `seq_len`，不按缓存命中量或 `max_new_tokens` 分类。上例中 `8191` 走 `d-short`，`8192` 走 `d-long`。实际容量检查仍用未取整的原始需求。
 - 在启动配置边界校验：两种 D 写法不能并存；显式桶列表非空，每项均有有效 endpoint。除最后一桶外必须提供至少一个条件，最后一桶省略条件列表或使用空列表。`INPUT_TOKENS` 的 `min/max` 是非负闭区间，至少设置一端。范围重叠时首个匹配优先，无须按数值排序。单 D 等价于一个无条件桶。服务角色仍只有一个 `DECODE`。
 - 阈值、endpoint 和 consumer 分配是启动拓扑；服务发现成员仍动态刷新。一个物理 worker 只挂在一个 D VipServer 下是部署契约，不增加跨池去重、冲突检测或迁移协调。
 - SDK 侧口径已核对：`working-projects/master-client/rust-sdk/src/hashing.rs` 对组装后的 token IDs 取长度，`src/client.rs` 将该值填入 Generation 请求；Qwen 图像及视频展开后的 pad tokens 都已计入。FlexLB 只消费 wire 字段，不重算多模态长度。

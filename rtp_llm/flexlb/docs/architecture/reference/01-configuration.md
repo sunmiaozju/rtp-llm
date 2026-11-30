@@ -371,12 +371,14 @@ P/D 分离部署可以在同一组的 `role_endpoints[]` 条目中使用 `decode
     "group": "inference",
     "prefill_endpoint": {"address": "prefill", "discovery": {"type": "vipserver"}},
     "decode_buckets": [
-      {"constraints": [{"type": "INPUT_TOKENS", "max": 8191}], "endpoint": {"address": "decode-short", "discovery": {"type": "vipserver"}}},
-      {"endpoint": {"address": "decode-long", "discovery": {"type": "vipserver"}}}
+      {"name": "short", "constraints": [{"type": "INPUT_TOKENS", "max": 8191}], "endpoint": {"address": "decode-short", "discovery": {"type": "vipserver"}}},
+      {"name": "long", "endpoint": {"address": "decode-long", "discovery": {"type": "vipserver"}}}
     ]
   }]
 }
 ```
+
+`decode_buckets` 中每个桶（包括最后一桶）都必须填写 `name`，不能是空字符串或纯空白，同一 group 内不能重名。旧的 `decode_endpoint` 不需要填写 `name`。
 
 每个桶的 `constraints` 是条件列表：请求须满足列表里的**全部条件**才命中该桶。多个桶都命中时取配置靠前的桶。普通桶至少有一项条件；最后一桶省略 `constraints` 或写 `[]`，接收其余请求。
 

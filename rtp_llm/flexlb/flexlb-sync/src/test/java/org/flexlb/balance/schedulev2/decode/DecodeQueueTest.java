@@ -35,11 +35,11 @@ class DecodeQueueTest {
     void everyConstraintMustMatchBeforeSelectingTheFirstEligibleQueue() {
         var route = ModelServiceConfigParser.parse("""
                 {"role_endpoints":[{"group":"inference","decode_buckets":[
-                  {"constraints":[{"type":"INPUT_TOKENS","min":4096},{"type":"INPUT_TOKENS","max":8192}],
+                  {"name":"medium","constraints":[{"type":"INPUT_TOKENS","min":4096},{"type":"INPUT_TOKENS","max":8192}],
                    "endpoint":{"address":"d-medium","discovery":{"type":"vipserver"}}},
-                  {"constraints":[{"type":"INPUT_TOKENS","min":8192}],
+                  {"name":"long","constraints":[{"type":"INPUT_TOKENS","min":8192}],
                    "endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}},
-                  {"endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}}]}]}
+                  {"name":"short","endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}}]}]}
                 """);
         var buckets = DecodeQueueBucket.create(new ModelMetaConfig(route), false);
         var config = SchedulingTestConfig.newConfig();
@@ -58,8 +58,9 @@ class DecodeQueueTest {
         var route = ModelServiceConfigParser
                 .parse("""
                         {"role_endpoints":[{"group":"inference","decode_buckets":[
-                          {"constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
-                          {"endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}]}]}
+                          {"name":"short","constraints":[{"type":"INPUT_TOKENS","max":8191}],
+                           "endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
+                          {"name":"long","endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}]}]}
                         """);
         var buckets = DecodeQueueBucket.create(new ModelMetaConfig(route), false);
         var shortQueue = buckets.getFirst().queue();
