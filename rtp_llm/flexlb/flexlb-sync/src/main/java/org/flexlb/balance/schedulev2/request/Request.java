@@ -71,6 +71,12 @@ public final class Request {
      * Decode 队列给它 reserve 的 Decode。进入 DECODE_RESERVED 前设置；reserve 被归还时取走。
      */
     private final AtomicReference<DecodeChoice> decodeChoice = new AtomicReference<>();
+    /**
+     * 入 Decode 队列时记录配置的池名，保留到请求完成用于指标上报。未入队或未配置桶时为 null。
+     */
+    @Getter
+    @Setter
+    private volatile String decodePoolName;
     private volatile long updatedAtMs;
     private volatile String detail;
     private volatile CancelReason cancelReason;

@@ -93,26 +93,26 @@ public class V2QueueReporter {
      */
     public void preemptedReturn(int preemptorPriority, int victimPriority, String endpoint) {
         reportPreemption("prefill_return_to_main", "prefill", "main", "requeue", preemptorPriority, victimPriority,
-                endpoint);
+                null);
     }
 
     public void mainPreempted(int preemptorPriority, int victimPriority) {
-        reportPreemption("main_evicted", "main", "none", "reject", preemptorPriority, victimPriority, "all");
+        reportPreemption("main_evicted", "main", "none", "reject", preemptorPriority, victimPriority, null);
     }
 
     /**
      * 成功返回 Decode 抢占指令后，按每个受害者在选中时的阶段计数，不代表引擎已确认取消。
      * dispatched_unconfirmed 表示已开始下发，但 WorkerStatus 尚未确认引擎接收，不能归为运行中。
      */
-    public void decodePreempted(int preemptorPriority, int victimPriority, DecodeTaskPhase phase, String endpoint) {
+    public void decodePreempted(Request preemptor, int victimPriority, DecodeTaskPhase phase) {
         String scenario = switch (phase) {
             case RUNNING -> "decode_running";
             case ACCEPTED_NOT_RUNNING -> "decode_accepted";
             case ENGINE_MAY_HAVE_SEEN -> "decode_dispatched_unconfirmed";
             case MASTER_QUEUED_NOT_DISPATCHED -> throw new IllegalArgumentException("victim is still in master queue");
         };
-        reportPreemption(scenario, "decode_engine", "none", "return_cancel_instruction", preemptorPriority,
-                victimPriority, endpoint);
+        reportPreemption(scenario, "decode_engine", "none", "return_cancel_instruction", preemptor.priority(),
+                victimPriority, preemptor.getDecodePoolName());
     }
 
     private void reportPreemption(String scenario,
@@ -121,11 +121,11 @@ public class V2QueueReporter {
                                   String action,
                                   int preemptorPriority,
                                   int victimPriority,
-                                  String endpoint) {
+                                  String decodePool) {
         report(AUTO_TPM_VICTIM_COUNT,
                 FlexMetricTags.of("case", scenario, "stage", fromQueue, "from_queue", fromQueue, "to_queue", toQueue,
                         "action", action, "incoming_priority", String.valueOf(preemptorPriority), "victim_priority",
-                        String.valueOf(victimPriority)),
+                        String.valueOf(victimPriority), "decode_pool", decodePool),
                 1L);
     }
 
@@ -139,7 +139,7 @@ public class V2QueueReporter {
         BalanceMetrics metrics = request.ctx().getMetrics();
         boolean succeeded = response != null && response.isSuccess();
         MetricInput input = new MetricInput(progress, priority, reason, metrics, succeeded,
-                metrics.getPrepareSubmitRejectedCount());
+                metrics.getPrepareSubmitRejectedCount(), request.getDecodePoolName());
         asyncRequestMetrics.submit(() -> reportCompletion(input));
     }
 
@@ -148,7 +148,8 @@ public class V2QueueReporter {
                                String rejectionReason,
                                BalanceMetrics metrics,
                                boolean succeeded,
-                               int prepareSubmitRejectedCount) {
+                               int prepareSubmitRejectedCount,
+                               String decodePool) {
     }
 
     private static String rejectionReason(Request request, Response response, Stage stage) {
@@ -187,14 +188,17 @@ public class V2QueueReporter {
         QueueProgress progress = input.progress();
         int priority = input.priority();
         String reason = input.rejectionReason();
-        reportBlockCounts(input.metrics(), priority);
+        reportBlockCounts(input.metrics(), priority, input.decodePool());
         if (reason != null) {
-            report(SCHEDULE_V2_QUEUE_REJECTED_QPS, blockTags(queueName(progress.previousStage()), reason, priority), 1L);
+            report(SCHEDULE_V2_QUEUE_REJECTED_QPS,
+                    blockTags(queueName(progress.previousStage()), reason, priority, input.decodePool()), 1L);
         }
         String result = progress.stage() == Stage.PUBLISHED ? "success" : "failed";
         report(SCHEDULE_V2_QUEUE_WAIT_MS, FlexMetricTags.of("queue", "main", "result", result), progress.mainMs());
         report(SCHEDULE_V2_QUEUE_WAIT_MS, FlexMetricTags.of("queue", "prefill", "result", result), progress.prefillMs());
-        report(SCHEDULE_V2_QUEUE_WAIT_MS, FlexMetricTags.of("queue", "decode", "result", result), progress.decodeMs());
+        report(SCHEDULE_V2_QUEUE_WAIT_MS,
+                FlexMetricTags.of("queue", "decode", "result", result, "decode_pool", input.decodePool()),
+                progress.decodeMs());
     }
 
     private void reportPrepareSubmitRejected(MetricInput input) {
@@ -217,11 +221,11 @@ public class V2QueueReporter {
         }
     }
 
-    private void reportBlockCounts(BalanceMetrics metrics, int priority) {
+    private void reportBlockCounts(BalanceMetrics metrics, int priority, String decodePool) {
         metrics.getBlockedCounts().forEach((key, counts) -> {
             long blocks = counts.getDeduplicatedBlockCount().get();
             long attempts = counts.getAttemptCount().get();
-            FlexMetricTags tags = blockTags(key.queue(), key.reason(), priority);
+            FlexMetricTags tags = blockTags(key.queue(), key.reason(), priority, decodePool);
             if (attempts > 0L) {
                 report(SCHEDULE_V2_QUEUE_BLOCKED_ATTEMPT_QPS, tags, attempts);
             }
@@ -235,14 +239,20 @@ public class V2QueueReporter {
      * 每秒读取一次阶段，过渡中的请求只归属一个队列。已发布请求不计入等待。
      * 空队列继续报零，节点移除后的下一轮补零，避免大盘保留旧值。
      */
-    public void sample(RequestTable requests, List<String> prefillEndpoints) {
+    public void sample(RequestTable requests, List<String> prefillEndpoints, List<String> decodePoolNames) {
         Map<QueueKey, Long> counts = new HashMap<>();
         Map<QueueKey, Long> oldest = new HashMap<>();
-        for (Stage stage : new Stage[]{Stage.MAIN_WAITING, Stage.DECODE_WAITING, Stage.DECODE_RESERVED}) {
-            counts.put(new QueueKey(queueName(stage), "all"), 0L);
+        counts.put(new QueueKey("main", "all", null), 0L);
+        for (String queue : List.of("decode_waiting", "decode_reserved")) {
+            if (decodePoolNames.isEmpty()) {
+                counts.put(new QueueKey(queue, "all", null), 0L);
+            }
+            for (String pool : decodePoolNames) {
+                counts.put(new QueueKey(queue, "all", pool), 0L);
+            }
         }
         for (String endpoint : prefillEndpoints) {
-            counts.put(new QueueKey("prefill", endpoint), 0L);
+            counts.put(new QueueKey("prefill", endpoint, null), 0L);
         }
         long now = System.nanoTime();
         for (Request request : requests.list()) {
@@ -253,7 +263,14 @@ public class V2QueueReporter {
             }
             var choice = request.selectedPrefill();
             String endpoint = stage == Stage.PREFILL_WAITING && choice != null ? choice.endpoint().ipPort() : "all";
-            QueueKey key = new QueueKey(queueName(stage), endpoint);
+            String pool = null;
+            if (stage == Stage.DECODE_WAITING || stage == Stage.DECODE_RESERVED) {
+                pool = request.getDecodePoolName();
+                if (!decodePoolNames.isEmpty() && pool == null) {
+                    continue;
+                }
+            }
+            QueueKey key = new QueueKey(queueName(stage), endpoint, pool);
             counts.merge(key, 1L, Long::sum);
             long ageMs =
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(Math.max(0L, now - progress.enteredAtNanos()));
@@ -262,7 +279,8 @@ public class V2QueueReporter {
         Set<QueueKey> keys = new HashSet<>(previousQueues);
         keys.addAll(counts.keySet());
         for (QueueKey key : keys) {
-            FlexMetricTags tags = FlexMetricTags.of("queue", key.queue(), "endpoint", key.endpoint());
+            FlexMetricTags tags = FlexMetricTags.of("queue", key.queue(), "endpoint", key.endpoint(), "decode_pool",
+                    key.decodePool());
             report(SCHEDULE_V2_QUEUE_DEPTH, tags, counts.getOrDefault(key, 0L));
             report(SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS, tags, oldest.getOrDefault(key, 0L));
         }
@@ -301,8 +319,10 @@ public class V2QueueReporter {
         };
     }
 
-    private static FlexMetricTags blockTags(String queue, String reason, int priority) {
-        return FlexMetricTags.of("queue", queue, "reason", reason, "priority", String.valueOf(priority));
+    private static FlexMetricTags blockTags(String queue, String reason, int priority, String decodePool) {
+        boolean isDecodeQueue = queue.equals("decode_waiting") || queue.equals("decode_reserved");
+        return FlexMetricTags.of("queue", queue, "reason", reason, "priority", String.valueOf(priority), "decode_pool",
+                isDecodeQueue ? decodePool : null);
     }
 
     private void report(String metric, FlexMetricTags tags, long value) {
@@ -313,6 +333,6 @@ public class V2QueueReporter {
         }
     }
 
-    private record QueueKey(String queue, String endpoint) {
+    private record QueueKey(String queue, String endpoint, String decodePool) {
     }
 }

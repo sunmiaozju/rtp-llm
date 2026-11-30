@@ -25,6 +25,7 @@ import org.flexlb.config.ModelMetaConfig;
 import org.flexlb.dao.BalanceContext;
 import org.flexlb.dao.loadbalance.Response;
 import org.flexlb.dao.loadbalance.StrategyErrorType;
+import org.flexlb.dao.route.EndpointBucket;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.service.monitor.V2QueueReporter;
 import org.springframework.context.annotation.Lazy;
@@ -59,6 +60,7 @@ public class RequestSchedulerV2 {
     private final MainQueue mainQueue;
     private final PrefillQueueRegistry prefillQueues;
     private final List<DecodeQueueBucket> decodeBuckets;
+    private final List<String> decodePoolNames;
     private final RequestCleanup cleanup;
     private final PrefillPublishCheck prefillCheck;
     private final MainQueueConsumerPool mainQueueConsumerPool;
@@ -94,6 +96,7 @@ public class RequestSchedulerV2 {
                 new MainQueue(queueCapacity, dispatcher.getMainQueueConsumerThreads(), priorityOrdering, queueReporter);
         this.prefillQueues = prefillQueues;
         this.decodeBuckets = DecodeQueueBucket.create(modelMetaConfig, priorityOrdering);
+        this.decodePoolNames = modelMetaConfig.decodeBuckets().stream().map(EndpointBucket::getName).toList();
         this.cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, prefillQueues, decodeBuckets);
         this.mainQueueConsumerPool = new MainQueueConsumerPool(mainQueue, dispatcher, cleanup, queueCapacity,
                 endpointRegistry, placementAvailability, configService, router, prefillStrategy, prefillQueues,
@@ -247,7 +250,7 @@ public class RequestSchedulerV2 {
                         .stream()
                         .map(entry -> entry.endpoint().ipPort())
                         .toList();
-        queueReporter.sample(requestTable, endpoints);
+        queueReporter.sample(requestTable, endpoints, decodePoolNames);
         queueReporter.samplePrefillInflight(prefillQueues.list(),
                 configService.loadBalanceConfig().getDispatcher().getMaxInflightPerPrefillWorker());
     }

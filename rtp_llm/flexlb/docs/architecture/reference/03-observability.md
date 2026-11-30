@@ -324,6 +324,12 @@ FlexLB 每 20 秒按 `role/group` 分别上报有非末块样本请求的最小�
 累计 Counter 查询与展示口径，并补充缺失面板和独立告警规则；不会写入线上 Grafana。
 在对应版本代码发布时使用生成的配置；保留导出原件以便整体回退。
 
+### Decode 分桶队列监控
+
+配置 `decode_buckets` 时，按 `decode_pool`（桶的 `name`）查看每个 D 桶的队列深度和最老等待时间。`queue=decode_waiting` 和 `queue=decode_reserved` 是调度阶段，不是池名。每个桶独立采样，空桶也报零。
+
+已入桶请求的 D 等待耗时、阻塞次数和尝试次数、D 阶段拒绝及 D 抢占指标也带 `decode_pool`。使用旧 `decode_endpoint` 时不加这个标签，主队列和 P 的标签也不变。
+
 ### Prefill 准入占用监控
 
 `NON_BATCH_V2` 每轮采样完成后间隔 20 秒，按已创建的 Prefill 队列上报以下 GAUGE，`endpoint` 标识逻辑端点，
