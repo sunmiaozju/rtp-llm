@@ -534,7 +534,7 @@ class DecodeQueueConsumerTest {
         assertTrue(response(high).isSuccess());
         pool.close();
         assertEquals(List.of("1"), high.future().join().getServerStatus().get(1).getPreemptRequestIds());
-        verify(queueReporter).decodePreempted(80, 30, DecodeTaskPhase.ENGINE_MAY_HAVE_SEEN, decode.ipPort());
+        verify(queueReporter).decodePreempted(high, 30, DecodeTaskPhase.ENGINE_MAY_HAVE_SEEN);
     }
 
     @Test
@@ -559,7 +559,7 @@ class DecodeQueueConsumerTest {
         assertTrue(response(next).isSuccess());
         pool.close();
         assertNull(decode.reservationHandle("2"));
-        verify(queueReporter, times(1)).decodePreempted(80, 30, DecodeTaskPhase.ENGINE_MAY_HAVE_SEEN, decode.ipPort());
+        verify(queueReporter, times(1)).decodePreempted(next, 30, DecodeTaskPhase.ENGINE_MAY_HAVE_SEEN);
     }
 
     @ParameterizedTest
@@ -626,7 +626,7 @@ class DecodeQueueConsumerTest {
         var decodeStatus = result.getServerStatus().getLast();
         assertEquals(otherDecode.getIp(), decodeStatus.getServerIp());
         assertTrue(decodeStatus.getPreemptRequestIds().isEmpty());
-        verify(queueReporter, never()).decodePreempted(anyInt(), anyInt(), any(), any());
+        verify(queueReporter, never()).decodePreempted(any(), anyInt(), any());
     }
 
     @Test

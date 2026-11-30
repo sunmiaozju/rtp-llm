@@ -244,8 +244,7 @@ public final class DecodeQueueConsumer implements Runnable {
             }
             cleanup.releasePublished(request);
             for (DecodeEndpoint.DecodeRequestView victim : choice.preemptedRequests()) {
-                queueReporter.decodePreempted(request.priority(), victim.priority(), victim.phase(),
-                        choice.endpoint().ipPort());
+                queueReporter.decodePreempted(request, victim.priority(), victim.phase());
             }
             return true;
         }

@@ -4,18 +4,22 @@ import org.flexlb.balance.scheduler.CancelReason;
 import org.flexlb.balance.scheduler.SchedulingTestConfig;
 import org.flexlb.balance.schedulev2.QueueBlockReason;
 import org.flexlb.balance.schedulev2.V2TestSupport;
+import org.flexlb.balance.schedulev2.decode.DecodeQueueBucket;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry;
 import org.flexlb.balance.schedulev2.request.Request;
 import org.flexlb.balance.schedulev2.request.RequestTable;
 import org.flexlb.balance.schedulev2.request.Stage;
 import org.flexlb.config.ConfigService;
 import org.flexlb.config.FlexlbConfig;
+import org.flexlb.config.ModelMetaConfig;
 import org.flexlb.dao.BalanceMetrics.PrefillRouteMetrics;
 import org.flexlb.dao.loadbalance.StrategyErrorType;
+import org.flexlb.dao.route.RoleType;
 import org.flexlb.enums.FlexMetricType;
 import org.flexlb.metric.FlexMetricTags;
 import org.flexlb.metric.FlexMonitor;
 import org.flexlb.metric.FlexStatisticsType;
+import org.flexlb.service.config.parser.ModelServiceConfigParser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -40,6 +45,7 @@ import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_PREFILL_INFLIGHT_LI
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_BLOCKED_ATTEMPT_QPS;
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_BLOCKED_QPS;
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_DEPTH;
+import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS;
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_REJECTED_QPS;
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_QUEUE_WAIT_MS;
 import static org.flexlb.constant.MetricConstant.SCHEDULE_V2_REQUEST_PREPARE_SUBMIT_REJECTED_QPS;
@@ -47,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalMatchers.geq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.eq;
@@ -107,7 +114,7 @@ class V2QueueReporterTest {
                 case ACCEPTED_NOT_RUNNING -> "decode_accepted";
                 default -> "decode_dispatched_unconfirmed";
             };
-            reporter.decodePreempted(50, 40, phase, "d1:8000");
+            reporter.decodePreempted(add(scenario), 40, phase);
             verify(monitor).report(org.flexlb.constant.MetricConstant.AUTO_TPM_VICTIM_COUNT,
                     FlexMetricTags.of("case", scenario, "stage", "decode_engine", "from_queue", "decode_engine",
                             "to_queue", "none", "action", "return_cancel_instruction", "incoming_priority", "50",
@@ -115,6 +122,109 @@ class V2QueueReporterTest {
                     1.0);
         }
         org.mockito.Mockito.verifyNoMoreInteractions(monitor);
+    }
+
+    private void addToConfiguredDecodeQueue(Request request) {
+        var route = ModelServiceConfigParser.parse("""
+                {"role_endpoints":[{"group":"inference","decode_buckets":[
+                  {"name":"short","constraints":[{"type":"INPUT_TOKENS","max":16}],
+                   "endpoint":{"address":"d1","discovery":{"type":"vipserver"}}},
+                  {"name":"long","endpoint":{"address":"d2","discovery":{"type":"vipserver"}}}]}]}
+                """);
+        var buckets = DecodeQueueBucket.create(new ModelMetaConfig(route), false);
+        DecodeQueueBucket.queueFor(buckets, request).addWaiting(request);
+    }
+
+    @Test
+    void decodeGaugesUseConfiguredPoolNamesIncludingEmptyPools() throws InterruptedException {
+        Request request = add("1");
+        request.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING);
+        request.moveTo(Stage.PREFILL_WAITING, Stage.DECODE_WAITING);
+        addToConfiguredDecodeQueue(request);
+        Thread.sleep(10L);
+        reporter.sample(table, List.of(), List.of("short", "long"));
+        for (String pool : List.of("short", "long")) {
+            for (String stage : List.of("decode_waiting", "decode_reserved")) {
+                var tags = FlexMetricTags.of("queue", stage, "endpoint", "all", "decode_pool", pool);
+                boolean occupied = pool.equals("short") && stage.equals("decode_waiting");
+                verify(monitor).report(SCHEDULE_V2_QUEUE_DEPTH, tags, occupied ? 1.0 : 0.0);
+                if (occupied) {
+                    verify(monitor).report(eq(SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS), eq(tags), geq(1.0));
+                } else {
+                    verify(monitor).report(SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS, tags, 0.0);
+                }
+            }
+        }
+        verify(monitor, times(5)).report(eq(SCHEDULE_V2_QUEUE_DEPTH), any(), anyDouble());
+        depth("main", "all", 0);
+    }
+
+    @Test
+    void poolTagIsLimitedToDecodeWaitBlockRejectAndPreemption() throws InterruptedException {
+        Request request = add("1");
+        reporter.blocked(request, Stage.MAIN_WAITING, QueueBlockReason.SHARED_QUEUE_FULL, "all");
+        request.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING);
+        request.moveTo(Stage.PREFILL_WAITING, Stage.DECODE_WAITING);
+        addToConfiguredDecodeQueue(request);
+        reporter.blocked(request, Stage.DECODE_WAITING, QueueBlockReason.NO_AVAILABLE_DECODE, "all");
+        reporter.decodePreempted(request, 40, org.flexlb.enums.DecodeTaskPhase.RUNNING);
+        verify(monitor).report(org.flexlb.constant.MetricConstant.AUTO_TPM_VICTIM_COUNT,
+                FlexMetricTags.of("case", "decode_running", "stage", "decode_engine", "from_queue", "decode_engine",
+                        "to_queue", "none", "action", "return_cancel_instruction", "incoming_priority", "50",
+                        "victim_priority", "40", "decode_pool", "short"),
+                1.0);
+        request.cancel(CancelReason.DEADLINE_EXCEEDED);
+        reporter.completed(request, request.future().join());
+        finishReports();
+        var blocked = FlexMetricTags.of("queue", "decode_waiting", "reason", "NO_AVAILABLE_DECODE", "priority", "50",
+                "decode_pool", "short");
+        verify(monitor).report(SCHEDULE_V2_QUEUE_BLOCKED_QPS, blocked, 1.0);
+        verify(monitor).report(SCHEDULE_V2_QUEUE_BLOCKED_ATTEMPT_QPS, blocked, 1.0);
+        verify(monitor).report(SCHEDULE_V2_QUEUE_REJECTED_QPS, FlexMetricTags.of("queue", "decode_waiting", "reason",
+                "REQUEST_TIMEOUT", "priority", "50", "decode_pool", "short"), 1.0);
+        verify(monitor).report(eq(SCHEDULE_V2_QUEUE_WAIT_MS),
+                eq(FlexMetricTags.of("queue", "decode", "result", "failed", "decode_pool", "short")), anyDouble());
+        for (String queue : List.of("main", "prefill")) {
+            verify(monitor).report(eq(SCHEDULE_V2_QUEUE_WAIT_MS),
+                    eq(FlexMetricTags.of("queue", queue, "result", "failed")), anyDouble());
+        }
+        verify(monitor).report(SCHEDULE_V2_QUEUE_BLOCKED_QPS,
+                FlexMetricTags.of("queue", "main", "reason", "SHARED_QUEUE_FULL", "priority", "50"), 1.0);
+    }
+
+    @Test
+    void requestsThatNeverEnterADecodeQueueDoNotContributeToNamedPools() throws InterruptedException {
+        Request main = add("main");
+        Request prefill = add("prefill");
+        prefill.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING);
+        for (Request rejected : List.of(main, prefill)) {
+            rejected.fail(StrategyErrorType.QUEUE_FULL_LOW_PRIORITY_REJECTED, "queue full");
+            reporter.completed(rejected, rejected.future().join());
+        }
+
+        Request prefillOnly = add("prefill-only");
+        prefillOnly.ctx().setRequestedRoles(Set.of(RoleType.PREFILL));
+        var selected = V2TestSupport.choose(prefillOnly, V2TestSupport.prefillEndpoint("p1:8000"), 0L, 10L);
+        prefillOnly.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING);
+        prefillOnly.moveTo(Stage.PREFILL_WAITING, Stage.DECODE_WAITING);
+        reporter.sample(table, List.of(), List.of("short", "long"));
+        verify(monitor, times(5)).report(eq(SCHEDULE_V2_QUEUE_DEPTH), any(), eq(0.0));
+        verify(monitor, times(5)).report(eq(SCHEDULE_V2_QUEUE_DEPTH), any(), anyDouble());
+        verify(monitor, times(5)).report(eq(SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS), any(), eq(0.0));
+        verify(monitor, times(5)).report(eq(SCHEDULE_V2_QUEUE_OLDEST_WAIT_MS), any(), anyDouble());
+
+        assertTrue(prefillOnly.publish(Stage.DECODE_WAITING, List.of(selected.serverStatus())));
+        reporter.completed(prefillOnly, prefillOnly.future().join());
+        finishReports();
+        verify(monitor, times(2)).report(SCHEDULE_V2_QUEUE_WAIT_MS,
+                FlexMetricTags.of("queue", "decode", "result", "failed"), 0.0);
+        verify(monitor).report(eq(SCHEDULE_V2_QUEUE_WAIT_MS),
+                eq(FlexMetricTags.of("queue", "decode", "result", "success")), anyDouble());
+        for (String queue : List.of("main", "prefill")) {
+            verify(monitor).report(SCHEDULE_V2_QUEUE_REJECTED_QPS,
+                    FlexMetricTags.of("queue", queue, "reason", "QUEUE_FULL_LOW_PRIORITY_REJECTED", "priority", "50"),
+                    1.0);
+        }
     }
 
     @Test
@@ -129,7 +239,7 @@ class V2QueueReporterTest {
         var decodePrefill = V2TestSupport.choose(decode, prefill.selectedPrefill().endpoint(), 0L, 10L);
         decode.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING);
         decode.moveTo(Stage.PREFILL_WAITING, Stage.DECODE_WAITING);
-        reporter.sample(table, List.of("p1:8000", "p2:8000"));
+        reporter.sample(table, List.of("p1:8000", "p2:8000"), List.of());
         depth("main", "all", 1);
         depth("prefill", "p1:8000", 1);
         depth("prefill", "p2:8000", 0);
@@ -141,7 +251,7 @@ class V2QueueReporterTest {
         prefill.moveTo(Stage.PREFILL_WAITING, Stage.DECODE_WAITING);
         prefills.remove(prefills.find(prefill));
         decode.moveTo(Stage.DECODE_WAITING, Stage.DECODE_RESERVED);
-        reporter.sample(table, List.of());
+        reporter.sample(table, List.of(), List.of());
         depth("main", "all", 0);
         depth("prefill", "p1:8000", 0);
         depth("decode_waiting", "all", 1);
@@ -150,7 +260,7 @@ class V2QueueReporterTest {
         clearInvocations(monitor);
         prefill.publish(Stage.DECODE_WAITING, List.of(prefill.selectedPrefill().serverStatus()));
         decode.publish(Stage.DECODE_RESERVED, List.of(decodePrefill.serverStatus()));
-        reporter.sample(table, List.of());
+        reporter.sample(table, List.of(), List.of());
         depth("decode_waiting", "all", 0);
         depth("decode_reserved", "all", 0);
         verify(monitor, never()).report(eq(SCHEDULE_V2_QUEUE_DEPTH),
@@ -369,7 +479,7 @@ class V2QueueReporterTest {
     void monitoringFailureDoesNotFailScheduling() {
         doThrow(new IllegalStateException("monitor unavailable")).when(monitor).report(any(), any(), anyDouble());
         reporter.blocked(add("1"), Stage.MAIN_WAITING, QueueBlockReason.NO_AVAILABLE_PREFILL, "all");
-        reporter.sample(table, List.of());
+        reporter.sample(table, List.of(), List.of());
     }
 
     @Test

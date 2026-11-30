@@ -22,7 +22,7 @@ public record DecodeQueueBucket(List<BucketConstraint> constraints, DecodeQueue 
         }
         return buckets.stream()
                 .map(bucket -> new DecodeQueueBucket(bucket.getConstraints(),
-                        new DecodeQueue(priorityOrdering, bucket.getEndpoint().getAddress())))
+                        new DecodeQueue(priorityOrdering, bucket.getEndpoint().getAddress(), bucket.getName())))
                 .toList();
     }
 
