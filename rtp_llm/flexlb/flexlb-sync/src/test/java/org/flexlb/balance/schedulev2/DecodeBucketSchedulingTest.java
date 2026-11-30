@@ -60,8 +60,9 @@ class DecodeBucketSchedulingTest {
                     {"role_endpoints":[{"group":"g",
                       "prefill_endpoint":{"address":"p","discovery":{"type":"vipserver"}},
                       "decode_buckets":[
-                        {"constraints":[{"type":"INPUT_TOKENS","max":8191}],"endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
-                        {"endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}]}]}
+                        {"name":"short","constraints":[{"type":"INPUT_TOKENS","max":8191}],
+                         "endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
+                        {"name":"long","endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}]}]}
                     """;
     private final FlexlbConfig config = SchedulingTestConfig.newConfig();
     private final ConfigService configService = mock(ConfigService.class);

@@ -60,11 +60,11 @@ class ServiceRouteTest {
                 {"role_endpoints":[{"group":"inference",
                   "prefill_endpoint":{"address":"prefill","discovery":{"type":"vipserver"}},
                   "decode_buckets":[
-                    {"constraints":[{"type":"INPUT_TOKENS","max":8192}],
+                    {"name":"short","constraints":[{"type":"INPUT_TOKENS","max":8192}],
                      "endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
-                    {"constraints":[{"type":"INPUT_TOKENS","min":8192},{"type":"INPUT_TOKENS","max":16384}],
+                    {"name":"medium","constraints":[{"type":"INPUT_TOKENS","min":8192},{"type":"INPUT_TOKENS","max":16384}],
                      "endpoint":{"address":"d-medium","discovery":{"type":"vipserver"}}},
-                    {"endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}
+                    {"name":"long","endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}
                 ]}]}
                 """);
         var config = new ModelMetaConfig(route);
@@ -102,14 +102,16 @@ class ServiceRouteTest {
     void roundTripsBucketWithOneDiscriminatorPerConstraint() throws Exception {
         var route = ModelServiceConfigParser.parse("""
                 {"role_endpoints":[{"decode_buckets":[
-                  {"constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":8}],"endpoint":{}},
-                  {"constraints":[],"endpoint":{}}
+                  {"name":"short","constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":8}],
+                   "endpoint":{}},
+                  {"name":"long","constraints":[],"endpoint":{}}
                 ]}]}
                 """);
         var bucket = route.getRoleEndpoints().getFirst().getDecodeBuckets().getFirst();
         String json = objectMapper.writeValueAsString(bucket);
         EndpointBucket restored = objectMapper.readerFor(EndpointBucket.class)
                 .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(json);
+        assertEquals("short", restored.getName());
         assertEquals(bucket.getConstraints(), restored.getConstraints());
         for (var constraint : restored.getConstraints()) {
             assertEquals("INPUT_TOKENS", constraint.getType());
@@ -121,6 +123,7 @@ class ServiceRouteTest {
         var legacy = new ModelMetaConfig(ModelServiceConfigParser.parse(ROUTE_JSON));
         assertTrue(legacy.decodeBuckets().isEmpty());
         assertTrue(legacy.getRequiredRoles().contains(RoleType.DECODE));
+        assertStandardRoute(legacy.getServiceRoute());
 
         var fusion = ModelServiceConfigParser.parse("""
                 {"role_endpoints":[{"pd_fusion_endpoint":{"address":"pd"}}]}
@@ -132,7 +135,7 @@ class ServiceRouteTest {
     void rejectsLegacyDecodeEndpointAlongsideBuckets() {
         var failure = assertThrows(ConfigValidationException.class, () -> ModelServiceConfigParser.parse("""
                 {"role_endpoints":[{"decode_endpoint":{"address":"old"},
-                  "decode_buckets":[{"endpoint":{"address":"new"}}]}]}
+                  "decode_buckets":[{"name":"default","endpoint":{"address":"new"}}]}]}
                 """));
         assertTrue(failure.getMessage().contains("decode_endpoint"));
         assertTrue(failure.getMessage().contains("decode_buckets"));
@@ -141,19 +144,22 @@ class ServiceRouteTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             [] | decode_buckets
-            [{}] | decode_buckets[0].endpoint
-            [{"max_seq_len_exclusive":8,"endpoint":{}}] | max_seq_len_exclusive
-            [{"constraint":{"input_tokens":{"min":8}},"endpoint":{}}] | constraint
-            [{"constraints":[{"type":"INPUT_TOKENS","min":8}],"endpoint":{}}] | decode_buckets[0].constraints
-            [{"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints
-            [{"constraints":[],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints
-            [{"constraints":{"type":"INPUT_TOKENS","min":1},"endpoint":{}},{"endpoint":{}}] | constraints
-            [{"constraints":[{"max":7}],"endpoint":{}},{"endpoint":{}}] | missing type id property
-            [{"constraints":[{"type":"UNKNOWN","max":7}],"endpoint":{}},{"endpoint":{}}] | UNKNOWN
-            [{"constraints":[{"type":"INPUT_TOKENS"}],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints[0]
-            [{"constraints":[{"type":"INPUT_TOKENS","min":-1}],"endpoint":{}},{"endpoint":{}}] | constraints[0].min
-            [{"constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":-1}],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints[1].max
-            [{"constraints":[{"type":"INPUT_TOKENS","min":8,"max":7}],"endpoint":{}},{"endpoint":{}}] | min must not exceed max
+            [{"name":"default"}] | decode_buckets[0].endpoint
+            [{"endpoint":{}}] | decode_buckets[0].name
+            [{"name":"   ","endpoint":{}}] | decode_buckets[0].name
+            [{"name":"short","constraints":[{"type":"INPUT_TOKENS","max":8}],"endpoint":{}},{"name":"short","endpoint":{}}] | decode_buckets[1].name
+            [{"name":"a","max_seq_len_exclusive":8,"endpoint":{}}] | max_seq_len_exclusive
+            [{"name":"a","constraint":{"input_tokens":{"min":8}},"endpoint":{}}] | constraint
+            [{"name":"a","constraints":[{"type":"INPUT_TOKENS","min":8}],"endpoint":{}}] | decode_buckets[0].constraints
+            [{"name":"a","endpoint":{}},{"name":"b","endpoint":{}}] | decode_buckets[0].constraints
+            [{"name":"a","constraints":[],"endpoint":{}},{"name":"b","endpoint":{}}] | decode_buckets[0].constraints
+            [{"name":"a","constraints":{"type":"INPUT_TOKENS","min":1},"endpoint":{}},{"name":"b","endpoint":{}}] | constraints
+            [{"name":"a","constraints":[{"max":7}],"endpoint":{}},{"name":"b","endpoint":{}}] | missing type id property
+            [{"name":"a","constraints":[{"type":"UNKNOWN","max":7}],"endpoint":{}},{"name":"b","endpoint":{}}] | UNKNOWN
+            [{"name":"a","constraints":[{"type":"INPUT_TOKENS"}],"endpoint":{}},{"name":"b","endpoint":{}}] | decode_buckets[0].constraints[0]
+            [{"name":"a","constraints":[{"type":"INPUT_TOKENS","min":-1}],"endpoint":{}},{"name":"b","endpoint":{}}] | constraints[0].min
+            [{"name":"a","constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":-1}],"endpoint":{}},{"name":"b","endpoint":{}}] | decode_buckets[0].constraints[1].max
+            [{"name":"a","constraints":[{"type":"INPUT_TOKENS","min":8,"max":7}],"endpoint":{}},{"name":"b","endpoint":{}}] | min must not exceed max
             """)
     void rejectsInvalidDecodeBucketTopology(String buckets, String field) {
         var failure = assertThrows(ConfigValidationException.class,

@@ -8,6 +8,7 @@ import java.util.List;
 @Data
 public class EndpointBucket {
 
+    private String name;
     private List<BucketConstraint> constraints = List.of();
     private Endpoint endpoint;
 }
