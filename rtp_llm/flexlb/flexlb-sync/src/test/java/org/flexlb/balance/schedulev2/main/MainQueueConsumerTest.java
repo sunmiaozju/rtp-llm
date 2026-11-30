@@ -10,7 +10,6 @@ import org.flexlb.balance.schedulev2.QueueBlockReason;
 import org.flexlb.balance.schedulev2.RequestCleanup;
 import org.flexlb.balance.schedulev2.RequestPreparePool;
 import org.flexlb.balance.schedulev2.V2TestSupport;
-import org.flexlb.balance.schedulev2.decode.DecodeQueue;
 import org.flexlb.balance.schedulev2.prefill.PrefillPicker;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueue;
 import org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry;
@@ -87,7 +86,7 @@ class MainQueueConsumerTest {
         when(picker.prepare(any(), any(), any())).thenReturn(inputs);
         prefillQueues = new PrefillQueueRegistry();
         V2TestSupport.register(prefillQueues, endpoint);
-        cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, prefillQueues, new DecodeQueue(false));
+        cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, prefillQueues, List.of());
         when(endpointRegistry.getEndpointCount(RoleType.PREFILL)).thenReturn(1);
         loop = createConsumer(new RequestPreparePool(new DirectExecutorService(), mainQueue, picker, RoleType.PREFILL));
     }

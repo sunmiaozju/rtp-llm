@@ -20,7 +20,7 @@ public enum Stage {
      */
     PREFILL_WAITING,
     /**
-     * Prefill 已 dispatch，在全局 Decode 队列或由消费者持有，等待选择 Decode 和预占。
+     * 请求已从 Prefill 出队并占用其在途名额，正在等待目标桶的消费者选取并预占 Decode 节点。
      */
     DECODE_WAITING,
     /**

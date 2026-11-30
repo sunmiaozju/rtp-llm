@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -23,13 +24,29 @@ import static org.mockito.Mockito.verify;
 class DecodeQueueConsumerPollTest {
 
     @Test
+    void dividesTotalConsumersAcrossPoolsInConfigurationOrder() {
+        var shortQueue = new DecodeQueue(false, "d-short");
+        var longQueue = new DecodeQueue(false, "d-long");
+        var queues = List.of(shortQueue, longQueue);
+        List<DecodeQueue> assignments = new ArrayList<>();
+        var pool = new DecodeQueueConsumerPoll(5, queues, new PlacementAvailability(), queue -> {
+            assignments.add(queue);
+            return mock(DecodeQueueConsumer.class);
+        });
+        pool.close();
+        assertEquals(List.of(shortQueue, shortQueue, shortQueue, longQueue, longQueue), assignments);
+        assertThrows(IllegalArgumentException.class, () -> new DecodeQueueConsumerPoll(1, queues,
+                new PlacementAvailability(), queue -> mock(DecodeQueueConsumer.class)));
+    }
+
+    @Test
     void startsConfiguredThreadsAndWaitsForTheirExit() throws Exception {
         List<DecodeQueueConsumer> consumers = new ArrayList<>();
         ConcurrentLinkedQueue<Thread> threads = new ConcurrentLinkedQueue<>();
         CountDownLatch started = new CountDownLatch(4);
         CountDownLatch finish = new CountDownLatch(1);
-        DecodeQueueConsumerPoll pool =
-                new DecodeQueueConsumerPoll(4, new DecodeQueue(false), new PlacementAvailability(), () -> {
+        DecodeQueueConsumerPoll pool = new DecodeQueueConsumerPoll(4, List.of(new DecodeQueue(false, null)),
+                new PlacementAvailability(), queue -> {
                     DecodeQueueConsumer consumer = mock(DecodeQueueConsumer.class);
                     doAnswer(call -> {
                         threads.add(Thread.currentThread());
@@ -66,10 +83,10 @@ class DecodeQueueConsumerPollTest {
 
     @Test
     void keepsClusterListenerWithoutWakingConsumersAndRemovesItOnClose() {
-        DecodeQueue queue = new DecodeQueue(false);
+        DecodeQueue queue = new DecodeQueue(false, null);
         PlacementAvailability availability = spy(new PlacementAvailability());
-        DecodeQueueConsumerPoll pool =
-                new DecodeQueueConsumerPoll(1, queue, availability, () -> mock(DecodeQueueConsumer.class));
+        DecodeQueueConsumerPoll pool = new DecodeQueueConsumerPoll(1, List.of(queue), availability,
+                ignored -> mock(DecodeQueueConsumer.class));
         pool.start();
         try {
             long version = queue.changeVersion();
@@ -88,8 +105,8 @@ class DecodeQueueConsumerPollTest {
     @Test
     void closeBeforeStartDoesNotLaunchConsumer() {
         DecodeQueueConsumer consumer = mock(DecodeQueueConsumer.class);
-        DecodeQueueConsumerPoll pool =
-                new DecodeQueueConsumerPoll(1, new DecodeQueue(false), new PlacementAvailability(), () -> consumer);
+        DecodeQueueConsumerPoll pool = new DecodeQueueConsumerPoll(1, List.of(new DecodeQueue(false, null)),
+                new PlacementAvailability(), queue -> consumer);
         pool.close();
         pool.start();
         pool.close();

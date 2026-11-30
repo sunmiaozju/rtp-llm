@@ -1,5 +1,6 @@
 package org.flexlb.balance.schedulev2.decode;
 
+import lombok.Getter;
 import org.flexlb.balance.schedulev2.request.Request;
 import org.flexlb.balance.schedulev2.request.RequestOrder;
 import org.flexlb.balance.schedulev2.request.Stage;
@@ -8,16 +9,19 @@ import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.BooleanSupplier;
 
 /**
- * 全局 Decode 等待队列，按 {@link RequestOrder} 排序。
- * 入队请求已占 Prefill 名额，消费者直接取队首选 Decode。空队列时阻塞等待通知。
+ * 一个 Decode 池的等待队列，按 {@link RequestOrder} 排序。入队请求已占 Prefill 名额。
  */
 public final class DecodeQueue {
 
     private final ConcurrentSkipListSet<Request> waiting;
+    // 配置中的服务发现地址（如 VipServer 域名）；单池模式为 null，只按流量 group 选节点。
+    @Getter
+    private final String decodePoolAddress;
     private volatile long changeVersion;
 
-    public DecodeQueue(boolean priorityOrdering) {
+    public DecodeQueue(boolean priorityOrdering, String decodePoolAddress) {
         this.waiting = new ConcurrentSkipListSet<>(RequestOrder.of(priorityOrdering));
+        this.decodePoolAddress = decodePoolAddress;
     }
 
     public void addWaiting(Request request) {

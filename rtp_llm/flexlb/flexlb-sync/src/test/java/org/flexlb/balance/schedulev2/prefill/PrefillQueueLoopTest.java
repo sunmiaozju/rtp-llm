@@ -8,7 +8,6 @@ import org.flexlb.balance.scheduler.SchedulingTestConfig;
 import org.flexlb.balance.schedulev2.QueueBlockReason;
 import org.flexlb.balance.schedulev2.RequestCleanup;
 import org.flexlb.balance.schedulev2.V2TestSupport;
-import org.flexlb.balance.schedulev2.decode.DecodeQueue;
 import org.flexlb.balance.schedulev2.main.MainQueue;
 import org.flexlb.balance.schedulev2.request.Request;
 import org.flexlb.balance.schedulev2.request.RequestTable;
@@ -63,7 +62,7 @@ class PrefillQueueLoopTest {
         when(endpointRegistry.get(RoleType.PREFILL, "p1:8000")).thenReturn(endpoint);
         queues = new PrefillQueueRegistry();
         V2TestSupport.register(queues, endpoint);
-        cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, queues, new DecodeQueue(false));
+        cleanup = new RequestCleanup(requestTable, mainQueue, queueCapacity, queues, List.of());
     }
 
     @Test
