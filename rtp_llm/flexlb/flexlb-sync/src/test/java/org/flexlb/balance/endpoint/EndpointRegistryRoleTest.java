@@ -210,7 +210,7 @@ class EndpointRegistryRoleTest {
         var request = new Request();
         request.setRequestId("decode-discovery-group");
         context.setRequest(request);
-        assertSame(endpoint, selector.select(context, "group-a").endpoint());
+        assertSame(endpoint, selector.select(context, "group-a", null).endpoint());
 
         status.lock.lock();
         try {
@@ -219,8 +219,8 @@ class EndpointRegistryRoleTest {
             status.lock.unlock();
         }
 
-        assertNull(selector.select(context, "group-a"));
-        assertSame(endpoint, selector.select(context, "group-b").endpoint());
+        assertNull(selector.select(context, "group-a", null));
+        assertSame(endpoint, selector.select(context, "group-b", null).endpoint());
         assertSame(entries, directory.decodeRoutingEntries());
     }
 

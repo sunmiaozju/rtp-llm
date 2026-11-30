@@ -64,6 +64,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -80,12 +81,13 @@ class DecodeQueueConsumerTest {
     private final RequestSchedulerReporter reporter = mock(RequestSchedulerReporter.class);
     private final V2QueueReporter queueReporter = mock(V2QueueReporter.class);
     private final PrefillPublishCheck prefillCheck = mock(PrefillPublishCheck.class);
-    private final DecodeQueue decodeQueue = new DecodeQueue(true);
+    private final DecodeQueue decodeQueue = new DecodeQueue(true, null);
     private final RequestTable requestTable = new RequestTable();
     private final QueueCapacity queueCapacity = new QueueCapacity();
     private final MainQueue mainQueue = new MainQueue(queueCapacity, 1, true, queueReporter);
     private final RequestCleanup cleanup = spy(new RequestCleanup(requestTable, mainQueue, queueCapacity,
-            new org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry(), decodeQueue));
+            new org.flexlb.balance.schedulev2.prefill.PrefillQueueRegistry(),
+            List.of(new DecodeQueueBucket(List.of(), decodeQueue))));
     private final DecodeSelector selector = mock(DecodeSelector.class);
     private final EndpointRegistry endpointRegistry = mock(EndpointRegistry.class);
     private final WorkerDirectory workerDirectory = new WorkerDirectory(endpointRegistry);
@@ -106,7 +108,7 @@ class DecodeQueueConsumerTest {
         config.getRouter().getRoles().getDecode().getAvailability().setMaxEngineRequests(1L);
         when(configService.loadBalanceConfig()).thenReturn(config);
         when(prefillCheck.isAvailable(any())).thenReturn(true);
-        when(selector.select(any(), any())).thenAnswer(call -> success(decode));
+        when(selector.select(any(), any(), isNull())).thenAnswer(call -> success(decode));
         when(endpointRegistry.decodeRoutingEntries())
                 .thenAnswer(call -> EndpointRegistry.getEndpointsByRole(RoleType.DECODE)
                         .entrySet()
@@ -156,7 +158,7 @@ class DecodeQueueConsumerTest {
             DecodeRequirement requirement = call.<BalanceContext>getArgument(0).getDecodeRequirement();
             selected.add(requirement.requestId());
             return success(decode);
-        }).when(selector).select(any(), any());
+        }).when(selector).select(any(), any(), isNull());
         start(1);
 
         assertTrue(response(low).isSuccess());
@@ -179,7 +181,7 @@ class DecodeQueueConsumerTest {
             selecting.countDown();
             assertTrue(releaseSelection.await(5, TimeUnit.SECONDS));
             return success(decode);
-        }).when(selector).select(any(), any());
+        }).when(selector).select(any(), any(), isNull());
         start(2);
         try {
             assertTrue(selecting.await(5, TimeUnit.SECONDS));
@@ -191,8 +193,8 @@ class DecodeQueueConsumerTest {
         assertTrue(response(second).isSuccess());
         pool.close();
         assertEquals(2, decode.getInflightCount());
-        verify(selector, times(1)).select(eq(first.ctx()), any());
-        verify(selector, times(1)).select(eq(second.ctx()), any());
+        verify(selector, times(1)).select(eq(first.ctx()), any(), isNull());
+        verify(selector, times(1)).select(eq(second.ctx()), any(), isNull());
         assertEquals(0, requestTable.size());
     }
 
@@ -209,7 +211,7 @@ class DecodeQueueConsumerTest {
             selecting.countDown();
             assertTrue(releaseSelection.await(5, TimeUnit.SECONDS));
             return success(decode);
-        }).when(selector).select(any(), any());
+        }).when(selector).select(any(), any(), isNull());
         start(2);
         try {
             assertTrue(selecting.await(5, TimeUnit.SECONDS));
@@ -233,7 +235,7 @@ class DecodeQueueConsumerTest {
         doAnswer(call -> {
             selecting.countDown();
             return null;
-        }).when(selector).select(any(), any());
+        }).when(selector).select(any(), any(), isNull());
         start(1);
         assertTrue(selecting.await(5, TimeUnit.SECONDS));
         assertEquals(1L, prefillQueue.inflightCount());
@@ -255,7 +257,7 @@ class DecodeQueueConsumerTest {
         Request large = addWaiting("1", 30);
         Request small = addWaiting("2", 30);
         doAnswer(call -> call.getArgument(0) == large.ctx() ? null : success(decode)).when(selector)
-                .select(any(), any());
+                .select(any(), any(), isNull());
         start(2);
 
         assertTrue(response(small).isSuccess());
@@ -295,7 +297,7 @@ class DecodeQueueConsumerTest {
                 return SelectedDecode.whenAllCandidatesFull(decode);
             }
             return success(decode);
-        }).when(selector).select(any(), any());
+        }).when(selector).select(any(), any(), isNull());
         start(1);
         assertTrue(response(first).isSuccess());
         Request second = addWaiting("2", 30);
@@ -321,8 +323,8 @@ class DecodeQueueConsumerTest {
         updateDecodeStatus(otherDecode, running, false);
         register(decode);
         DecodeSelector realSelector = new DecodeSelector(workerDirectory);
-        when(selector.select(any(), any())).thenAnswer(call -> {
-            var selection = realSelector.select(call.getArgument(0), call.getArgument(1));
+        when(selector.select(any(), any(), isNull())).thenAnswer(call -> {
+            var selection = realSelector.select(call.getArgument(0), call.getArgument(1), null);
             if (retireBeforeReserve && selection != null && selection.endpoint() == decode) {
                 retireSelectedDecode();
             }
@@ -375,7 +377,7 @@ class DecodeQueueConsumerTest {
         doAnswer(call -> {
             request.cancel(CancelReason.CLIENT_CANCELLED);
             return success(decode);
-        }).when(selector).select(eq(request.ctx()), any());
+        }).when(selector).select(eq(request.ctx()), any(), isNull());
         start(1);
 
         assertFalse(response(request).isSuccess());
@@ -406,7 +408,7 @@ class DecodeQueueConsumerTest {
         assertEquals(1, mainQueue.size());
         assertEquals(1L, queueCapacity.globalQueueAndEngineSubQueueCount());
         assertEquals(0, decode.getInflightCount());
-        verify(selector, never()).select(any(), any());
+        verify(selector, never()).select(any(), any(), isNull());
         verify(prefillCheck).release(request);
     }
 
@@ -418,7 +420,7 @@ class DecodeQueueConsumerTest {
         doAnswer(call -> {
             prefillAvailable.set(false);
             return null;
-        }).when(selector).select(eq(request.ctx()), any());
+        }).when(selector).select(eq(request.ctx()), any(), isNull());
         CountDownLatch returned = new CountDownLatch(1);
         doAnswer(call -> {
             Object result = call.callRealMethod();
@@ -433,7 +435,7 @@ class DecodeQueueConsumerTest {
         assertFalse(request.future().isDone());
         assertEquals(1, mainQueue.size());
         assertEquals(0, decode.getInflightCount());
-        verify(selector, times(1)).select(eq(request.ctx()), any());
+        verify(selector, times(1)).select(eq(request.ctx()), any(), isNull());
         verify(prefillCheck).release(request);
     }
 
@@ -458,7 +460,7 @@ class DecodeQueueConsumerTest {
         Request first = addWaiting("1", 30);
         doAnswer(call -> {
             throw new AssertionError("test selection failure");
-        }).when(selector).select(eq(first.ctx()), any());
+        }).when(selector).select(eq(first.ctx()), any(), isNull());
         start(1);
         assertEquals(StrategyErrorType.DISPATCH_FAILED.getErrorCode(), response(first).getCode());
 
@@ -473,14 +475,14 @@ class DecodeQueueConsumerTest {
         Request request = addWaiting("1", 30);
         register(decode);
         DecodeSelector realSelector = new DecodeSelector(workerDirectory);
-        when(selector.select(any(), any()))
-                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1)));
+        when(selector.select(any(), any(), isNull()))
+                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1), null));
         start(1);
 
         assertEquals(StrategyErrorType.DISPATCH_FAILED.getErrorCode(), response(request).getCode());
         pool.close();
         assertNull(decode.reservationHandle("1"));
-        verify(selector).select(any(), any());
+        verify(selector).select(any(), any(), isNull());
         verify(prefillCheck).release(request);
     }
 
@@ -500,8 +502,8 @@ class DecodeQueueConsumerTest {
         register(decode);
         register(otherDecode);
         DecodeSelector realSelector = new DecodeSelector(workerDirectory);
-        when(selector.select(any(), any()))
-                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1)));
+        when(selector.select(any(), any(), isNull()))
+                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1), null));
         doAnswer(call -> {
             assertNotNull(decode.reserveUnqueued("2", 16L, 16L, 30));
             return call.callRealMethod();
@@ -515,14 +517,15 @@ class DecodeQueueConsumerTest {
         pool.close();
         assertEquals(otherDecode.getIp(), result.getServerStatus().getLast().getServerIp());
         assertTrue(result.getServerStatus().getLast().getPreemptRequestIds().isEmpty());
-        verify(selector, times(2)).select(eq(request.ctx()), eq("g"));
+        verify(selector, times(2)).select(eq(request.ctx()), eq("g"), isNull());
         verify(decode, never()).collectReturnPreemptionCandidates(any());
     }
 
     @Test
     void higherPriorityRequestPreemptsPublishedRequest() throws Exception {
         config.queueScheduler().getOrdering().setType(QueueOrderingConfig.Type.PRIORITY);
-        doReturn(success(decode), SelectedDecode.whenAllCandidatesFull(decode)).when(selector).select(any(), any());
+        doReturn(success(decode), SelectedDecode.whenAllCandidatesFull(decode)).when(selector)
+                .select(any(), any(), isNull());
         Request low = addWaiting("1", 30);
         start(1);
         assertTrue(response(low).isSuccess());
@@ -537,7 +540,8 @@ class DecodeQueueConsumerTest {
     @Test
     void cancelledPreemptionDoesNotReportVictimAndCanBeRetried() throws Exception {
         config.queueScheduler().getOrdering().setType(QueueOrderingConfig.Type.PRIORITY);
-        doReturn(success(decode), SelectedDecode.whenAllCandidatesFull(decode)).when(selector).select(any(), any());
+        doReturn(success(decode), SelectedDecode.whenAllCandidatesFull(decode)).when(selector)
+                .select(any(), any(), isNull());
         Request low = addWaiting("1", 30);
         doAnswer(call -> {
             DecodeEndpoint.ReservationHandle reservation = call.getArgument(0);
@@ -575,7 +579,7 @@ class DecodeQueueConsumerTest {
             commitResult.complete(result);
             return result;
         }).when(decode).beginReturnedPreemption(anyLong(), any(), eq("2"), anyLong(), anyLong(), anyInt(), any());
-        when(selector.select(any(), any())).thenAnswer(call -> {
+        when(selector.select(any(), any(), isNull())).thenAnswer(call -> {
             if (commitResult.isDone()) {
                 assertTrue(allowRetry.await(5, TimeUnit.SECONDS));
                 return success(otherDecode);
@@ -631,8 +635,8 @@ class DecodeQueueConsumerTest {
         request.ctx().getRequest().setMaxNewTokens(2000);
         updateDecodeStatus(otherDecode, Map.of(), Map.of(), false);
         DecodeSelector realSelector = new DecodeSelector(workerDirectory);
-        when(selector.select(any(), any()))
-                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1)));
+        when(selector.select(any(), any(), isNull()))
+                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1), null));
         register(otherDecode);
         start(1);
 
@@ -648,8 +652,8 @@ class DecodeQueueConsumerTest {
         updateDpStatus(otherDecode, 1);
         register(decode);
         DecodeSelector realSelector = new DecodeSelector(workerDirectory);
-        when(selector.select(any(), any()))
-                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1)));
+        when(selector.select(any(), any(), isNull()))
+                .thenAnswer(call -> realSelector.select(call.getArgument(0), call.getArgument(1), null));
         CountDownLatch blocked = new CountDownLatch(1);
         doAnswer(call -> {
             blocked.countDown();
@@ -676,7 +680,7 @@ class DecodeQueueConsumerTest {
         AtomicBoolean prefillAvailable = new AtomicBoolean(true);
         when(prefillCheck.isAvailable(request)).thenAnswer(call -> prefillAvailable.get());
         DecodeEndpoint emptyDecode = spy(otherDecode);
-        doReturn(new SelectedDecode(emptyDecode, true)).when(selector).select(any(), any());
+        doReturn(new SelectedDecode(emptyDecode, true)).when(selector).select(any(), any(), isNull());
         doAnswer(call -> {
             prefillAvailable.set(false);
             return call.callRealMethod();
@@ -695,7 +699,7 @@ class DecodeQueueConsumerTest {
     void cancellationDuringEmptyReservationReleasesResources() throws Exception {
         Request request = addWaiting("1", 30);
         DecodeEndpoint emptyDecode = spy(otherDecode);
-        doReturn(new SelectedDecode(emptyDecode, true)).when(selector).select(any(), any());
+        doReturn(new SelectedDecode(emptyDecode, true)).when(selector).select(any(), any(), isNull());
         doAnswer(call -> {
             Object result = call.callRealMethod();
             request.cancel(CancelReason.CLIENT_CANCELLED);
@@ -765,7 +769,7 @@ class DecodeQueueConsumerTest {
     void unchangedHeartbeatDoesNotExpireEmptyDecodeReservation() throws Exception {
         config.getRequestLifecycle().getRequest().setStatusUpdateTimeoutMs(1000L);
         Request request = addWaiting("1", 30);
-        doReturn(new SelectedDecode(otherDecode, true)).when(selector).select(any(), any());
+        doReturn(new SelectedDecode(otherDecode, true)).when(selector).select(any(), any(), isNull());
         register(otherDecode);
         start(1);
         assertTrue(response(request).isSuccess());
@@ -779,8 +783,8 @@ class DecodeQueueConsumerTest {
     }
 
     private void start(int count) {
-        pool = new DecodeQueueConsumerPoll(count, decodeQueue, availability,
-                () -> new DecodeQueueConsumer(decodeQueue, cleanup, selector, new DecodePreemptionCoordinator(reporter),
+        pool = new DecodeQueueConsumerPoll(count, List.of(decodeQueue), availability,
+                queue -> new DecodeQueueConsumer(queue, cleanup, selector, new DecodePreemptionCoordinator(reporter),
                         prefillCheck, queueReporter, decodeQueue::wake));
         pool.start();
     }

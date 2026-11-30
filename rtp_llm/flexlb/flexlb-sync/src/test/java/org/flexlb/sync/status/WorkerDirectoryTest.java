@@ -221,7 +221,7 @@ class WorkerDirectoryTest {
         request.setRequestId("decode-directory-test");
         var context = new BalanceContext(SchedulingTestConfig.newConfig());
         context.setRequest(request);
-        var selection = new DecodeSelector(directory).select(context, group);
+        var selection = new DecodeSelector(directory).select(context, group, null);
         return selection == null ? null : selection.endpoint();
     }
 
