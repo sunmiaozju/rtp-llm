@@ -81,6 +81,8 @@ worker 地址表示由不可变 `WorkerIdentity` 一次性预计算并保存，�
 metrics 边界通过 `WorkerStatus.getMetricIpPort()`（或 `ServerStatus` 对应方法）选择兼容地址，
 不会改变路由、cache 或 rollback 的 identity。
 
+配置 `decode_buckets` 时，同一物理地址展开的各个逻辑 D 都保留来源 endpoint 的 `address`（例如 VipServer 域名）。选 D 时先匹配目标池，再在池内检查 DP ranks、容量和成本；不会借另一个池的 rank 凑成完整 DP 组。池归属不改变逻辑 worker 的标识，同一个 worker 仍只有一份容量记录。
+
 ## DP 组可路由条件与退役
 
 `dp_master_address` 保存 Engine 状态上报的 DP master 地址，随同一次状态事务写入
