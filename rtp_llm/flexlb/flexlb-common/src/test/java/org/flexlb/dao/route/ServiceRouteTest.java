@@ -1,12 +1,17 @@
 package org.flexlb.dao.route;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.flexlb.config.ConfigValidationException;
 import org.flexlb.config.ModelMetaConfig;
+import org.flexlb.dao.loadbalance.Request;
 import org.flexlb.dao.loadbalance.StrategyErrorType;
 import org.flexlb.discovery.ServiceDiscoveryType;
 import org.flexlb.service.config.parser.ModelServiceConfigParser;
 import org.flexlb.util.JsonUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.Set;
@@ -50,6 +55,113 @@ class ServiceRouteTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
+    void parsesAllDecodeBucketEndpointsUnderOneRole() {
+        var route = ModelServiceConfigParser.parse("""
+                {"role_endpoints":[{"group":"inference",
+                  "prefill_endpoint":{"address":"prefill","discovery":{"type":"vipserver"}},
+                  "decode_buckets":[
+                    {"constraints":[{"type":"INPUT_TOKENS","max":8192}],
+                     "endpoint":{"address":"d-short","discovery":{"type":"vipserver"}}},
+                    {"constraints":[{"type":"INPUT_TOKENS","min":8192},{"type":"INPUT_TOKENS","max":16384}],
+                     "endpoint":{"address":"d-medium","discovery":{"type":"vipserver"}}},
+                    {"endpoint":{"address":"d-long","discovery":{"type":"vipserver"}}}
+                ]}]}
+                """);
+        var config = new ModelMetaConfig(route);
+
+        assertEquals(List.of(RoleType.PREFILL, RoleType.DECODE), route.getRoleEndpoints().getFirst().getRoleTypes());
+        assertEquals(Set.of(RoleType.PREFILL, RoleType.DECODE), config.getRequiredRoles());
+        var endpoints = route.getRoleEndpoints(RoleType.DECODE);
+        assertEquals(List.of("d-short", "d-medium", "d-long"), endpoints.stream().map(Endpoint::getAddress).toList());
+        assertEquals(List.of("inference", "inference", "inference"),
+                endpoints.stream().map(Endpoint::getGroup).toList());
+        assertEquals(List.of("prefill", "d-short", "d-medium", "d-long"),
+                route.getAllEndpoints().stream().map(Endpoint::getAddress).toList());
+        assertEquals(endpoints, config.decodeBuckets().stream().map(EndpointBucket::getEndpoint).toList());
+        assertEquals(endpoints,
+                config.endpointsWithGroup(RoleType.DECODE).stream().map(pair -> pair.getRight()).toList());
+        Request request = new Request();
+        var shortInputs = config.decodeBuckets().getFirst().getConstraints().getFirst();
+        var mediumInputs = config.decodeBuckets().get(1).getConstraints();
+        assertEquals(2, mediumInputs.size());
+        assertEquals("INPUT_TOKENS", shortInputs.getType());
+        request.setSeqLen(8191);
+        assertFalse(mediumInputs.getFirst().matches(request));
+        request.setSeqLen(8192);
+        assertTrue(shortInputs.matches(request));
+        assertTrue(mediumInputs.getFirst().matches(request));
+        request.setSeqLen(16384);
+        assertFalse(shortInputs.matches(request));
+        assertTrue(mediumInputs.getLast().matches(request));
+        request.setSeqLen(16385);
+        assertFalse(mediumInputs.getLast().matches(request));
+        assertTrue(config.decodeBuckets().getLast().getConstraints().isEmpty());
+    }
+
+    @Test
+    void roundTripsBucketWithOneDiscriminatorPerConstraint() throws Exception {
+        var route = ModelServiceConfigParser.parse("""
+                {"role_endpoints":[{"decode_buckets":[
+                  {"constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":8}],"endpoint":{}},
+                  {"constraints":[],"endpoint":{}}
+                ]}]}
+                """);
+        var bucket = route.getRoleEndpoints().getFirst().getDecodeBuckets().getFirst();
+        String json = objectMapper.writeValueAsString(bucket);
+        EndpointBucket restored = objectMapper.readerFor(EndpointBucket.class)
+                .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(json);
+        assertEquals(bucket.getConstraints(), restored.getConstraints());
+        for (var constraint : restored.getConstraints()) {
+            assertEquals("INPUT_TOKENS", constraint.getType());
+        }
+    }
+
+    @Test
+    void legacyAndFusedConfigurationsHaveNoExplicitDecodeBuckets() {
+        var legacy = new ModelMetaConfig(ModelServiceConfigParser.parse(ROUTE_JSON));
+        assertTrue(legacy.decodeBuckets().isEmpty());
+        assertTrue(legacy.getRequiredRoles().contains(RoleType.DECODE));
+
+        var fusion = ModelServiceConfigParser.parse("""
+                {"role_endpoints":[{"pd_fusion_endpoint":{"address":"pd"}}]}
+                """);
+        assertTrue(new ModelMetaConfig(fusion).decodeBuckets().isEmpty());
+    }
+
+    @Test
+    void rejectsLegacyDecodeEndpointAlongsideBuckets() {
+        var failure = assertThrows(ConfigValidationException.class, () -> ModelServiceConfigParser.parse("""
+                {"role_endpoints":[{"decode_endpoint":{"address":"old"},
+                  "decode_buckets":[{"endpoint":{"address":"new"}}]}]}
+                """));
+        assertTrue(failure.getMessage().contains("decode_endpoint"));
+        assertTrue(failure.getMessage().contains("decode_buckets"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            [] | decode_buckets
+            [{}] | decode_buckets[0].endpoint
+            [{"max_seq_len_exclusive":8,"endpoint":{}}] | max_seq_len_exclusive
+            [{"constraint":{"input_tokens":{"min":8}},"endpoint":{}}] | constraint
+            [{"constraints":[{"type":"INPUT_TOKENS","min":8}],"endpoint":{}}] | decode_buckets[0].constraints
+            [{"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints
+            [{"constraints":[],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints
+            [{"constraints":{"type":"INPUT_TOKENS","min":1},"endpoint":{}},{"endpoint":{}}] | constraints
+            [{"constraints":[{"max":7}],"endpoint":{}},{"endpoint":{}}] | missing type id property
+            [{"constraints":[{"type":"UNKNOWN","max":7}],"endpoint":{}},{"endpoint":{}}] | UNKNOWN
+            [{"constraints":[{"type":"INPUT_TOKENS"}],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints[0]
+            [{"constraints":[{"type":"INPUT_TOKENS","min":-1}],"endpoint":{}},{"endpoint":{}}] | constraints[0].min
+            [{"constraints":[{"type":"INPUT_TOKENS","min":1},{"type":"INPUT_TOKENS","max":-1}],"endpoint":{}},{"endpoint":{}}] | decode_buckets[0].constraints[1].max
+            [{"constraints":[{"type":"INPUT_TOKENS","min":8,"max":7}],"endpoint":{}},{"endpoint":{}}] | min must not exceed max
+            """)
+    void rejectsInvalidDecodeBucketTopology(String buckets, String field) {
+        var failure = assertThrows(ConfigValidationException.class,
+                () -> ModelServiceConfigParser.parse("{\"role_endpoints\":[{\"decode_buckets\":" + buckets + "}]}"));
+        assertTrue(failure.getMessage().contains(field), failure::getMessage);
+    }
+
+    @Test
     void testConfigLoader() throws Exception {
         assertStandardRoute(objectMapper.readValue(ROUTE_JSON, ServiceRoute.class));
     }
@@ -76,7 +188,7 @@ class ServiceRouteTest {
 
     private static void assertStandardRoute(ServiceRoute serviceRoute) {
         assertEquals(1, serviceRoute.getRoleEndpoints().size());
-        GroupRoleEndPoint roleEndpoint = serviceRoute.getRoleEndpoints().getFirst();
+        GroupRoleEndpoint roleEndpoint = serviceRoute.getRoleEndpoints().getFirst();
         assertEquals("ea119_PPU_ZW810E_16TP_decode64", roleEndpoint.getGroup());
         Endpoint prefillEndpoint = new Endpoint();
         prefillEndpoint.setAddress("com.aicheng.whale.pre.deepseek_dp_tp_test");

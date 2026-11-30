@@ -3,7 +3,7 @@ package org.flexlb.engine.grpc.nameresolver;
 import org.flexlb.config.ModelMetaConfig;
 import org.flexlb.dao.master.WorkerHost;
 import org.flexlb.dao.route.Endpoint;
-import org.flexlb.dao.route.GroupRoleEndPoint;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.ServiceRoute;
 import org.flexlb.discovery.ServiceDiscovery;
 import org.flexlb.discovery.ServiceHostListener;
@@ -67,7 +67,7 @@ class EngineAddressResolverTest {
     void startsWithoutPrefillOrDecodeHostsAndPublishesThemWhenDiscovered() {
         Endpoint prefill = endpoint("prefill-vip");
         Endpoint decode = endpoint("decode-vip");
-        GroupRoleEndPoint group = new GroupRoleEndPoint();
+        GroupRoleEndpoint group = new GroupRoleEndpoint();
         group.setGroup("default");
         group.setPrefillEndpoint(prefill);
         group.setDecodeEndpoint(decode);
@@ -153,7 +153,7 @@ class EngineAddressResolverTest {
         endpoint.setAddress("worker-service");
         endpoint.setProtocol(BackendServiceProtocolEnum.GRPC.getName());
 
-        GroupRoleEndPoint roleEndpoint = new GroupRoleEndPoint();
+        GroupRoleEndpoint roleEndpoint = new GroupRoleEndpoint();
         roleEndpoint.setGroup("default");
         roleEndpoint.setPdFusionEndpoint(endpoint);
 
@@ -293,7 +293,6 @@ class EngineAddressResolverTest {
     }
 
     private WorkerHost workerHost(String ip, int httpPort) {
-        return new WorkerHost(ip, httpPort, httpPort + 1, httpPort + 5,
-                18002, "", "", "");
+        return new WorkerHost(ip, httpPort, httpPort + 1, httpPort + 5, 18002, "", "", "", 0, 1, false, null);
     }
 }

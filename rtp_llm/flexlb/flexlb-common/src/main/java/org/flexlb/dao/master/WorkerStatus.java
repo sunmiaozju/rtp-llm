@@ -45,24 +45,16 @@ public class WorkerStatus {
     /** Set under {@link #lock}; read lock-free by poll gates. */
     private volatile boolean retiring;
 
-    public record TopologySnapshot(
-            String group,
-            String ip,
-            int port,
-            int grpcPort,
-            String site,
-            String deploymentName,
-            int engineIndex,
-            int multiEngineNum) {
+    public record TopologySnapshot(String group,
+                                   String ip,
+                                   int port,
+                                   int grpcPort,
+                                   String site,
+                                   String deploymentName,
+                                   int engineIndex,
+                                   int multiEngineNum,
+                                   String sourceEndpointAddress) {
 
-        public TopologySnapshot(
-                String group,
-                String ip,
-                int port,
-                int grpcPort,
-                String site) {
-            this(group, ip, port, grpcPort, site, null, 0, 1);
-        }
     }
 
     /**
@@ -404,19 +396,29 @@ public class WorkerStatus {
                                                 int engineIndex,
                                                 int multiEngineNum,
                                                 boolean pp0RoutingEnabled) {
+        return createDiscovered(role, new TopologySnapshot(group, ip, port, grpcPort, site, deploymentName, engineIndex,
+                multiEngineNum, null), pp0RoutingEnabled);
+    }
+
+    public static WorkerStatus createDiscovered(RoleType role, WorkerHost host) {
+        return createDiscovered(role,
+                new TopologySnapshot(host.getGroup(), host.getIp(), host.getHttpPort(), host.getGrpcPort(),
+                        host.getSite(), host.getDeploymentName(), host.getEngineIndex(), host.getMultiEngineNum(),
+                        host.getSourceEndpointAddress()), host.isPp0RoutingEnabled());
+    }
+
+    public static WorkerStatus createDiscovered(RoleType role, TopologySnapshot topology, boolean pp0RoutingEnabled) {
         Objects.requireNonNull(role, "role");
-        Objects.requireNonNull(ip, "ip");
-        if (port <= 0 || grpcPort <= 0) {
+        Objects.requireNonNull(topology.ip(), "ip");
+        if (topology.port() <= 0 || topology.grpcPort() <= 0) {
             throw new IllegalArgumentException(
                     "worker ports must be positive");
         }
-        if (engineIndex < 0 || multiEngineNum <= 0 || engineIndex >= multiEngineNum) {
+        if (topology.engineIndex() < 0 || topology.engineIndex() >= topology.multiEngineNum()) {
             throw new IllegalArgumentException("invalid logical worker index");
         }
-        return new WorkerStatus(
-                new TopologySnapshot(group, ip, port, grpcPort, site, deploymentName, engineIndex, multiEngineNum),
-                new EngineObservation(role, null, 0L, 0L, Map.of(), 0.0, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
-                pp0RoutingEnabled);
+        return new WorkerStatus(topology,
+                new EngineObservation(role, null, 0L, 0L, Map.of(), 0.0, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L), pp0RoutingEnabled);
     }
 
     @JsonIgnore
@@ -605,19 +607,12 @@ public class WorkerStatus {
         updateDiscoveryLabels(site, group, topology.get().deploymentName());
     }
 
-    public void updateDiscoveryLabels(
-            String site, String group, String deploymentName) {
+    public void updateDiscoveryLabels(String site, String group, String deploymentName) {
         requireGenerationLock();
         requireActiveGeneration();
-        topology.updateAndGet(current -> new TopologySnapshot(
-                group,
-                current.ip(),
-                current.port(),
-                current.grpcPort(),
-                site,
-                deploymentName,
-                current.engineIndex(),
-                current.multiEngineNum()));
+        topology.updateAndGet(current -> new TopologySnapshot(group, current.ip(), current.port(), current.grpcPort(),
+                site, deploymentName, current.engineIndex(), current.multiEngineNum(),
+                current.sourceEndpointAddress()));
     }
 
     public RoleType getRole() {

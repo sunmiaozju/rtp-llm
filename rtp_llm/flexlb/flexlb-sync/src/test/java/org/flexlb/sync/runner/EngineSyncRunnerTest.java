@@ -259,7 +259,7 @@ class EngineSyncRunnerTest {
                 engineHealthReporter, engineGrpcService, RoleType.PREFILL, cacheAwareService, cacheIntervalService,
                 syncRequestTimeoutMs, syncCount, syncEngineStatusInterval, false, STATUS_STALE_AFTER_US, () -> 10);
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL))
-                .thenReturn(List.of(new WorkerHost("127.0.0.1", 61000)));
+                .thenReturn(List.of(WorkerHost.of("127.0.0.1", 61000)));
 
         try {
             runner.run();
@@ -368,13 +368,8 @@ class EngineSyncRunnerTest {
         discover(directory, oldStatus);
         RunnerTestSupport.publishEndpoint(registry,
                 RoleType.PREFILL, ipPort, oldStatus);
-        WorkerHost replacement = new WorkerHost(
-                "127.0.0.1",
-                61000,
-                61001,
-                61005,
-                "site-b",
-                newGroup);
+        WorkerHost replacement =
+                new WorkerHost("127.0.0.1", 61000, 61001, 61005, 61001, "site-b", newGroup, "", 0, 1, false, null);
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL)).thenReturn(List.of(replacement));
 
         EngineSyncRunner runner = new EngineSyncRunner(directory, workerAddressService, statusCheckExecutor,
@@ -438,7 +433,7 @@ class EngineSyncRunnerTest {
             WorkerStatus missing = Mockito.spy(WorkerStatus.createDiscovered(RoleType.PREFILL, "", "192.0.2.10", 8080,
                     8081, "", "", 0, 1, pp0RoutingEnabled));
             WorkerHost remainingHost =
-                    new WorkerHost("192.0.2.11", 8080, 8081, 8085, 8081, "", "", "", 0, 1, pp0RoutingEnabled);
+                    new WorkerHost("192.0.2.11", 8080, 8081, 8085, 8081, "", "", "", 0, 1, pp0RoutingEnabled, null);
             WorkerStatus remaining = WorkerStatus.createDiscovered(RoleType.PREFILL, "", remainingHost.getIp(), 8080,
                     8081, "", "", 0, 1, pp0RoutingEnabled);
             discover(directory, missing);
@@ -481,8 +476,7 @@ class EngineSyncRunnerTest {
 
     @Test
     void should_forward_discovered_worker_status_port_to_status_runner() {
-        WorkerHost host = new WorkerHost("127.0.0.1", 8080, 8081, 8085,
-                18081, "", "", "");
+        WorkerHost host = new WorkerHost("127.0.0.1", 8080, 8081, 8085, 18081, "", "", "", 0, 1, false, null);
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL)).thenReturn(List.of(host));
         when(engineGrpcService.getWorkerStatusAsync(any(), anyInt(), anyLong(), anyLong(), any()))
                 .thenReturn(new java.util.concurrent.CompletableFuture<>());
@@ -504,7 +498,7 @@ class EngineSyncRunnerTest {
 
     @Test
     void singleEngineWorkerWithoutStatusPortUsesGrpcPortForStatusRunner() {
-        WorkerHost host = new WorkerHost("127.0.0.1", 8080);
+        WorkerHost host = WorkerHost.of("127.0.0.1", 8080);
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL)).thenReturn(List.of(host));
         when(engineGrpcService.getWorkerStatusAsync(any(), anyInt(), anyLong(), anyLong(), any()))
                 .thenReturn(new java.util.concurrent.CompletableFuture<>());
@@ -525,8 +519,7 @@ class EngineSyncRunnerTest {
 
     @Test
     void discoversLogicalWorkerAndUsesItsIndexedStatusPort() {
-        WorkerHost host = new WorkerHost("127.0.0.1", 8080, 8081, 8085,
-                18082, "", "", "", 1, 2);
+        WorkerHost host = new WorkerHost("127.0.0.1", 8080, 8081, 8085, 18082, "", "", "", 1, 2, false, "indexed-service");
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL)).thenReturn(List.of(host));
         when(engineGrpcService.getWorkerStatusAsync(any(), anyInt(), anyLong(), anyLong(), any()))
                 .thenReturn(new java.util.concurrent.CompletableFuture<>());
@@ -537,6 +530,7 @@ class EngineSyncRunnerTest {
                 .get("127.0.0.1:8080@1");
         assertNotNull(status);
         assertEquals(1, status.getEngineIndex());
+        assertEquals("indexed-service", status.topologySnapshot().sourceEndpointAddress());
         assertEquals(2, status.getMultiEngineNum());
         ArgumentCaptor<GrpcWorkerStatusRunner> submittedTasks = ArgumentCaptor.forClass(GrpcWorkerStatusRunner.class);
         verify(statusCheckExecutor).submit(submittedTasks.capture());
@@ -548,7 +542,7 @@ class EngineSyncRunnerTest {
     @Test
     void should_skip_cache_status_task_when_kvcm_is_enabled() {
         when(workerAddressService.getEngineWorkerList(RoleType.PREFILL))
-                .thenReturn(List.of(new WorkerHost("127.0.0.1", 8080)));
+                .thenReturn(List.of(WorkerHost.of("127.0.0.1", 8080)));
         EngineSyncRunner runner = new EngineSyncRunner(workerDirectory, workerAddressService, statusCheckExecutor,
                 engineHealthReporter, engineGrpcService, RoleType.PREFILL, cacheAwareService, cacheIntervalService,
                 syncRequestTimeoutMs, syncCount, syncEngineStatusInterval, true, false, STATUS_STALE_AFTER_US,

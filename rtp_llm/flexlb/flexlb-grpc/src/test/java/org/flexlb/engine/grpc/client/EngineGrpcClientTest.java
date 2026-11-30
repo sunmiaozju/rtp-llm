@@ -64,8 +64,7 @@ class EngineGrpcClientTest {
                 ArgumentCaptor.forClass(EngineAddressResolver.Listener.class);
         verify(addressResolver).subscribe(listener.capture());
 
-        WorkerHost host = new WorkerHost(
-                "10.0.0.1", 8080, 8081, 8085, 18002, "", "", "");
+        WorkerHost host = new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "", "", "", 0, 1, false, null);
         listener.getValue().onAddressUpdate(List.of(host));
         listener.getValue().onAddressUpdate(List.of(host));
 
@@ -102,8 +101,8 @@ class EngineGrpcClientTest {
                 ArgumentCaptor.forClass(EngineAddressResolver.Listener.class);
         verify(addressResolver).subscribe(listener.capture());
 
-        listener.getValue().onAddressUpdate(List.of(new WorkerHost(
-                "10.0.0.1", 8080, 8081, 8085, 18002, "", "", "")));
+        listener.getValue()
+                .onAddressUpdate(List.of(new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "", "", "", 0, 1, false, null)));
 
         verify(channelFactory).createEngineChannel(new GrpcTarget("10.0.0.1", 8081));
         verify(channelFactory, times(2)).createEngineChannel(new GrpcTarget("10.0.0.1", 18002));
@@ -125,13 +124,9 @@ class EngineGrpcClientTest {
                 ArgumentCaptor.forClass(EngineAddressResolver.Listener.class);
         verify(addressResolver).subscribe(listener.capture());
 
-        listener.getValue().onAddressUpdate(List.of(
-                new WorkerHost(
-                        "10.0.0.1", 8080, 8081, 8085, 18002,
-                        "", "", "", 0, 2),
-                new WorkerHost(
-                        "10.0.0.1", 8080, 8081, 8085, 18003,
-                        "", "", "", 1, 2)));
+        listener.getValue()
+                .onAddressUpdate(List.of(new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "", "", "", 0, 2, false, null),
+                        new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18003, "", "", "", 1, 2, false, null)));
 
         verify(channelFactory).createEngineChannel(new GrpcTarget("10.0.0.1", 8081));
         verify(channelFactory, times(4)).createEngineChannel(new GrpcTarget("10.0.0.1", 18002));
@@ -167,8 +162,9 @@ class EngineGrpcClientTest {
         verify(addressResolver).subscribe(listener.capture());
 
         try {
-            listener.getValue().onAddressUpdate(List.of(new WorkerHost(
-                    "10.0.0.1", 8080, 8081, 8085, 18002, "", "", "")));
+            listener.getValue()
+                    .onAddressUpdate(
+                            List.of(new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "", "", "", 0, 1, false, null)));
 
             assertTrue(client.getWorkerStatusAsync(
                             "10.0.0.1",
@@ -232,8 +228,9 @@ class EngineGrpcClientTest {
         verify(addressResolver).subscribe(listener.capture());
 
         try {
-            listener.getValue().onAddressUpdate(List.of(new WorkerHost(
-                    "10.0.0.1", 8080, 8081, 8085, 18002, "", "", "")));
+            listener.getValue()
+                    .onAddressUpdate(
+                            List.of(new WorkerHost("10.0.0.1", 8080, 8081, 8085, 18002, "", "", "", 0, 1, false, null)));
 
             assertTrue(client.getWorkerStatusAsync(
                             "10.0.0.1",

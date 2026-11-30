@@ -3,6 +3,8 @@ package org.flexlb.config;
 import lombok.Getter;
 import org.apache.commons.lang3.tuple.Pair;
 import org.flexlb.dao.route.Endpoint;
+import org.flexlb.dao.route.EndpointBucket;
+import org.flexlb.dao.route.GroupRoleEndpoint;
 import org.flexlb.dao.route.RoleType;
 import org.flexlb.dao.route.ServiceRoute;
 
@@ -27,6 +29,15 @@ public class ModelMetaConfig {
     public ModelMetaConfig(ServiceRoute serviceRoute) {
         this.serviceRoute = serviceRoute;
         this.requiredRoles = resolveRequiredRoles(serviceRoute);
+    }
+
+    public List<EndpointBucket> decodeBuckets() {
+        for (GroupRoleEndpoint group : serviceRoute.getRoleEndpoints()) {
+            if (group.getDecodeBuckets() != null) {
+                return group.getDecodeBuckets();
+            }
+        }
+        return List.of();
     }
 
     private static Set<RoleType> resolveRequiredRoles(ServiceRoute serviceRoute) {
