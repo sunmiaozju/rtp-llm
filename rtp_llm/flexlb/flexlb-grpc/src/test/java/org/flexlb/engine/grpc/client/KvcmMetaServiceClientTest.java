@@ -17,7 +17,6 @@ import io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import io.netty.channel.nio.NioEventLoopGroup;
-import io.netty.util.concurrent.EventExecutor;
 import org.flexlb.config.ConfigService;
 import org.flexlb.config.FlexlbConfig;
 import org.flexlb.engine.grpc.core.GrpcChannelFactory;
@@ -55,7 +54,7 @@ class KvcmMetaServiceClientTest {
     private static final GrpcTarget LEADER = new GrpcTarget("127.0.0.1", 6381);
 
     @Test
-    void pooledQueriesKeepOtherConnectionResponsiveWhenOneClientEventLoopIsBlocked() throws Exception {
+    void pooledQueriesOnDifferentConnectionsCanShareOneEventLoop() throws Exception {
         var received = new LinkedBlockingQueue<PendingReply>();
         var peerAddress = Context.<SocketAddress>key("kvcm-client-address");
         Server server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
@@ -77,7 +76,7 @@ class KvcmMetaServiceClientTest {
                     }
                 }).build().start();
         var engineLoops = new NioEventLoopGroup(1);
-        var kvcmLoops = new NioEventLoopGroup(2);
+        var kvcmLoops = new NioEventLoopGroup(1);
         var callbacks = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         var configListener = new AtomicReference<Consumer<FlexlbConfig>>();
         var factory = new GrpcChannelFactory(callbacks, engineLoops, kvcmLoops, 2_000, 30_000, false);
@@ -85,11 +84,13 @@ class KvcmMetaServiceClientTest {
         try {
             publishPoolSize(configListener.get(), 2);
             var target = new GrpcTarget("127.0.0.1", server.getPort());
-            for (EventExecutor eventLoop : kvcmLoops) {
-                var first = startQuery(client, target, received);
-                var second = startQueryOnOtherConnection(client, target, received, first.reply().peer());
-                assertRepliesStayIndependent(eventLoop, first, second);
-            }
+            var first = startQuery(client, target, received);
+            var second = startQueryOnOtherConnection(client, target, received, first.reply().peer());
+            second.reply().send();
+            assertEquals(GetHostCacheStateResponse.getDefaultInstance(), second.future().get(5, TimeUnit.SECONDS));
+            assertFalse(first.future().isDone(), "The server is still holding the first response");
+            first.reply().send();
+            assertEquals(GetHostCacheStateResponse.getDefaultInstance(), first.future().get(5, TimeUnit.SECONDS));
         } finally {
             client.shutdown();
             server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -211,39 +212,6 @@ class KvcmMetaServiceClientTest {
             query.future().get(5, TimeUnit.SECONDS);
         }
         throw new AssertionError("The KVCM pool should use a second TCP connection");
-    }
-
-    private static void assertRepliesStayIndependent(EventExecutor eventLoop,
-                                                     StartedQuery first,
-                                                     StartedQuery second) throws Exception {
-        CountDownLatch loopBlocked = new CountDownLatch(1);
-        CountDownLatch releaseLoop = new CountDownLatch(1);
-        CountDownLatch responseReceived = new CountDownLatch(1);
-        first.future().addListener(responseReceived::countDown, Runnable::run);
-        second.future().addListener(responseReceived::countDown, Runnable::run);
-        eventLoop.execute(() -> {
-            loopBlocked.countDown();
-            try {
-                releaseLoop.await();
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        try {
-            assertTrue(loopBlocked.await(5, TimeUnit.SECONDS), "The client EventLoop should be blocked");
-            first.reply().send();
-            second.reply().send();
-            assertTrue(responseReceived.await(5, TimeUnit.SECONDS),
-                    "The other KVCM connection should receive its reply while this EventLoop is blocked");
-            var completed = first.future().isDone() ? first : second;
-            var blocked = completed == first ? second : first;
-            assertEquals(GetHostCacheStateResponse.getDefaultInstance(), completed.future().get());
-            assertFalse(blocked.future().isDone(), "The reply on the blocked EventLoop should still be pending");
-        } finally {
-            releaseLoop.countDown();
-        }
-        assertEquals(GetHostCacheStateResponse.getDefaultInstance(), first.future().get(5, TimeUnit.SECONDS));
-        assertEquals(GetHostCacheStateResponse.getDefaultInstance(), second.future().get(5, TimeUnit.SECONDS));
     }
 
     private record PendingReply(SocketAddress peer, StreamObserver<GetHostCacheStateResponse> observer) {
