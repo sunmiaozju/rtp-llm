@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -100,6 +101,239 @@ class MainQueueConsumerTest {
                     }
                     return sent.add(request);
                 }, workers, reporter);
+    }
+
+    private MainQueueConsumer consumerWithPendingPreparations(ArrayDeque<Runnable> pending) {
+        ExecutorService executor = mock(ExecutorService.class);
+        doAnswer(call -> {
+            pending.addLast(call.getArgument(0));
+            return null;
+        }).when(executor).execute(any());
+        return createConsumer(new RequestPreparePool(executor, mainQueue, picker, RoleType.PREFILL));
+    }
+
+    @Test
+    void fullWindowWithNoReadyResultReturnsWithoutTakingQueueLock() throws Exception {
+        Request first = add("first", "g");
+        Request second = add("second", "g");
+        Request next = add("later", "g");
+        assertSame(first, mainQueue.pollFirst(2, 30_000L).request());
+        assertSame(second, mainQueue.pollFirst(2, 30_000L).request());
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            synchronized (mainQueue) {
+                var poll = executor.submit(() -> mainQueue.pollFirst(2, 30_000L));
+                assertNull(poll.get(2, TimeUnit.SECONDS));
+            }
+        }
+
+        mainQueue.finishPreparation(first, inputs);
+        // 缩容后 second 仍占满唯一名额，但 first 的结果必须可以取走。
+        assertSame(first, mainQueue.pollFirst(1, 30_000L).request());
+        assertNull(mainQueue.pollFirst(1, 30_000L));
+        mainQueue.finishPreparation(second, inputs);
+        assertSame(second, mainQueue.pollFirst(1, 30_000L).request());
+        assertSame(next, mainQueue.pollFirst(1, 30_000L).request());
+    }
+
+    @Test
+    void fullWindowDispatchesReadyRequestsAndGivesFreedSlotsToHighestPriorityInOrder() {
+        config.getDispatcher().setMaxPrepareWindow(3);
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        Request first = add("first", "g", 10);
+        Request second = add("second", "g", 10);
+        add("third", "g", 10);
+        Request tail = add("tail", "g", 10);
+        when(picker.pick(any(), any(), any(), any())).thenReturn(V2TestSupport.selected(endpoint, 0L, 10L));
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        Request high = add("high", "g", 80);
+        Request samePriority = add("same-priority", "g", 80);
+        assertFalse(consumer.runOnce(RUNNING));
+        assertEquals(3, pending.size());
+
+        pending.removeFirst().run();
+        assertTrue(consumer.runOnce(RUNNING));
+        assertEquals(List.of(first), sent);
+        assertTrue(consumer.runOnce(RUNNING));
+        assertFalse(consumer.runOnce(RUNNING));
+        pending.removeLast().run();
+        assertSame(inputs, high.getWorkLoadEstimate());
+        assertNull(samePriority.getWorkLoadEstimate());
+
+        pending.removeFirst().run();
+        assertTrue(consumer.runOnce(RUNNING));
+        assertEquals(List.of(first, high), sent);
+        assertTrue(consumer.runOnce(RUNNING));
+        pending.removeLast().run();
+        assertSame(inputs, samePriority.getWorkLoadEstimate());
+        assertSame(inputs, second.getWorkLoadEstimate());
+        assertNull(tail.getWorkLoadEstimate());
+    }
+
+    @Test
+    void consumerUsesUpdatedMaxPrepareWindowOnNextPoll() {
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        add("first", "g");
+        add("second", "g");
+        config.getDispatcher().setMaxPrepareWindow(1);
+        assertTrue(consumer.runOnce(RUNNING));
+        assertFalse(consumer.runOnce(RUNNING));
+
+        config.getDispatcher().setMaxPrepareWindow(2);
+        assertTrue(consumer.runOnce(RUNNING));
+        assertEquals(2, pending.size());
+    }
+
+    @Test
+    void windowUsesConfiguredLimitRegardlessOfEndpointCountAndDrainsAfterShrink() {
+        config.getDispatcher().setMaxPrepareWindow(3);
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        ArrayList<Request> requests = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            requests.add(add("request-" + i, "g"));
+        }
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        assertFalse(consumer.runOnce(RUNNING));
+        when(endpointRegistry.getEndpointCount(RoleType.PREFILL)).thenReturn(10);
+        assertFalse(consumer.runOnce(RUNNING));
+
+        config.getDispatcher().setMaxPrepareWindow(6);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        assertFalse(consumer.runOnce(RUNNING));
+        assertEquals(6, pending.size());
+
+        config.getDispatcher().setMaxPrepareWindow(3);
+        for (int i = 0; i < 4; i++) {
+            assertFalse(consumer.runOnce(RUNNING));
+            pending.removeFirst().run();
+            assertTrue(requests.get(i).cancel(CancelReason.DEADLINE_EXCEEDED));
+        }
+        assertTrue(consumer.runOnce(RUNNING));
+        assertEquals(3, pending.size());
+        pending.removeLast().run();
+        assertSame(inputs, requests.get(6).getWorkLoadEstimate());
+    }
+
+    @Test
+    void cancellationKeepsWindowSlotUntilRunningPreparationReturns() {
+        config.getDispatcher().setMaxPrepareWindow(3);
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        Request cancelled = add("cancelled", "g");
+        add("second", "g");
+        add("third", "g");
+        Request next = add("next", "g");
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        AtomicBoolean admittedDuringQuery = new AtomicBoolean();
+        when(picker.prepare(cancelled.ctx(), RoleType.PREFILL, "g")).thenAnswer(call -> {
+            cancelled.cancel(CancelReason.CLIENT_CANCELLED);
+            admittedDuringQuery.set(consumer.runOnce(RUNNING));
+            return inputs;
+        });
+
+        pending.removeFirst().run();
+        assertFalse(admittedDuringQuery.get());
+        assertNull(cancelled.getWorkLoadEstimate());
+        assertTrue(consumer.runOnce(RUNNING));
+        pending.removeLast().run();
+        assertSame(inputs, next.getWorkLoadEstimate());
+    }
+
+    @Test
+    void fifoKeepsOlderWaitingRequestAheadOfLaterHighPriority() {
+        MainQueue fifo = new MainQueue(queueCapacity, 2, false, reporter);
+        Request first = V2TestSupport.request(config, "first", 10, 16L);
+        Request second = V2TestSupport.request(config, "second", 10, 16L);
+        Request high = V2TestSupport.request(config, "high", 90, 16L);
+        assertNull(fifo.add(first, config));
+        assertNull(fifo.add(second, config));
+        assertSame(first, fifo.pollFirst(1, 30_000L).request());
+        assertNull(fifo.add(high, config));
+        assertNull(fifo.pollFirst(1, 30_000L));
+
+        try (var pool = new RequestPreparePool(new DirectExecutorService(), fifo, picker, RoleType.PREFILL)) {
+            pool.prepareAndAddBack(first, "g");
+        }
+        assertSame(first, fifo.pollFirst(1, 30_000L).request());
+        assertSame(second, fifo.pollFirst(1, 30_000L).request());
+        assertNull(fifo.pollFirst(1, 30_000L));
+    }
+
+    @Test
+    void expiredLowPriorityResultGivesItsSlotToWaitingHighPriority() {
+        config.getDispatcher().setMaxPrepareWindow(3);
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        Request first = add("first", "g", 10);
+        add("second", "g", 10);
+        add("third", "g", 10);
+        var expired = new RequestWorkLoadEstimateResult(inputs.cacheMatch(), inputs.candidates(), null,
+                System.nanoTime() - TimeUnit.MINUTES.toNanos(1));
+        when(picker.prepare(first.ctx(), RoleType.PREFILL, "g")).thenReturn(expired);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        Request high = add("high", "g", 90);
+        pending.removeFirst().run();
+
+        assertTrue(consumer.runOnce(RUNNING));
+        assertFalse(consumer.runOnce(RUNNING));
+        assertNull(first.getWorkLoadEstimate());
+        pending.removeLast().run();
+        assertSame(inputs, high.getWorkLoadEstimate());
+        verify(picker).prepare(first.ctx(), RoleType.PREFILL, "g");
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
+    void emptyPrefillCandidatesReturnTheRequestForAnotherPreparation() {
+        Request request = add("retry", "g");
+        when(picker.prepare(request.ctx(), RoleType.PREFILL, "g")).thenReturn(null, inputs);
+        when(picker.pick(request, RoleType.PREFILL, "g", inputs)).thenReturn(V2TestSupport.selected(endpoint, 0L, 10L));
+
+        assertTrue(loop.runOnce(RUNNING));
+        assertEquals(1, mainQueue.size());
+        assertTrue(loop.runOnce(RUNNING));
+        assertTrue(loop.runOnce(RUNNING));
+        assertEquals(List.of(request), sent);
+    }
+
+    @Test
+    void fullQueueMayEvictARequeuedResultButKeepsPreparationsAlreadyTaken() {
+        config.getDispatcher().setMaxPrepareWindow(3);
+        SchedulingTestConfig.usePriorityQueue(config);
+        config.getScheduler().setMaxQueuedRequests(3);
+        config.priorityOrdering().setHighPriorityThreshold(50);
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        MainQueueConsumer consumer = consumerWithPendingPreparations(pending);
+        Request returned = add("returned", "g", 10);
+        Request second = add("second", "g", 10);
+        Request third = add("third", "g", 10);
+        for (int i = 0; i < 3; i++) {
+            assertTrue(consumer.runOnce(RUNNING));
+        }
+        pending.removeFirst().run();
+        Request high = add("high", "g", 90);
+
+        assertEquals(Stage.FAILED, returned.stage());
+        assertFalse(second.future().isDone());
+        assertFalse(third.future().isDone());
+        verify(reporter).mainPreempted(90, 10);
+        assertTrue(consumer.runOnce(RUNNING));
+        pending.removeLast().run();
+        assertSame(inputs, high.getWorkLoadEstimate());
+        assertEquals(3L, queueCapacity.globalQueueAndEngineSubQueueCount());
     }
 
     @ParameterizedTest
@@ -234,15 +468,15 @@ class MainQueueConsumerTest {
 
         assertNull(low.getWorkLoadEstimate());
         assertSame(inputs, high.getWorkLoadEstimate());
-        assertSame(high, mainQueue.pollFirst());
-        assertSame(low, mainQueue.pollFirst());
+        assertSame(high, mainQueue.pollFirst(3, 30_000L).request());
+        assertSame(low, mainQueue.pollFirst(3, 30_000L).request());
     }
 
     @Test
     void addKeepsTotalCountWhenConsumerHasAlreadyMovedRequestToPrefill() {
         Request request = spy(V2TestSupport.request(config, "1", 50, 16L));
         doAnswer(call -> {
-            assertSame(request, mainQueue.pollFirst());
+            assertSame(request, mainQueue.pollFirst(3, 30_000L).request());
             assertTrue(request.moveTo(Stage.MAIN_WAITING, Stage.PREFILL_WAITING));
             return call.callRealMethod();
         }).doCallRealMethod().when(request).stage();
@@ -260,7 +494,7 @@ class MainQueueConsumerTest {
 
         mainQueue.addBack(request);
 
-        assertNull(mainQueue.pollFirst());
+        assertNull(mainQueue.pollFirst(3, 30_000L));
     }
 
     @Test
@@ -275,7 +509,7 @@ class MainQueueConsumerTest {
         assertEquals(8433, low.future().join().getCode());
         assertEquals(Stage.MAIN_WAITING, high.stage());
         assertEquals(1, mainQueue.size());
-        assertSame(high, mainQueue.pollFirst());
+        assertSame(high, mainQueue.pollFirst(3, 30_000L).request());
         assertEquals(1L, queueCapacity.globalQueueAndEngineSubQueueCount());
         verify(reporter).mainPreempted(50, 40);
         org.mockito.Mockito.verifyNoMoreInteractions(reporter);
@@ -290,7 +524,7 @@ class MainQueueConsumerTest {
         low.future().whenComplete((response, failure) -> cleanup.releaseEnded(low));
         assertNull(mainQueue.add(low, config));
         doAnswer(call -> {
-            assertSame(low, mainQueue.pollFirst());
+            assertSame(low, mainQueue.pollFirst(3, 30_000L).request());
             return call.callRealMethod();
         }).doCallRealMethod().when(low).stage();
         Request high = V2TestSupport.request(config, "high", 50, 16L);
@@ -598,7 +832,6 @@ class MainQueueConsumerTest {
             request.setWorkLoadEstimate(new RequestWorkLoadEstimateResult(inputs.cacheMatch(), inputs.candidates(),
                     null, System.nanoTime() - TimeUnit.MINUTES.toNanos(1)));
         }
-        var previousEstimate = request.getWorkLoadEstimate();
         ExecutorService executor = mock(ExecutorService.class);
         CountDownLatch submitting = new CountDownLatch(1);
         CountDownLatch finishSubmit = new CountDownLatch(1);
@@ -615,7 +848,7 @@ class MainQueueConsumerTest {
             try {
                 assertTrue(submitting.await(5, TimeUnit.SECONDS));
                 assertFalse(createConsumer(workers).runOnce(RUNNING));
-                assertSame(previousEstimate, request.getWorkLoadEstimate());
+                assertNull(request.getWorkLoadEstimate());
                 assertEquals(0, mainQueue.size());
                 assertEquals(1L, queueCapacity.globalQueueAndEngineSubQueueCount());
                 verify(executor).execute(any());
@@ -625,8 +858,8 @@ class MainQueueConsumerTest {
             assertTrue(firstRound.get(5, TimeUnit.SECONDS));
             assertSame(inputs, request.getWorkLoadEstimate());
             assertEquals(originalOrder, request.queueSeq());
-            assertSame(request, mainQueue.pollFirst());
-            assertNull(mainQueue.pollFirst());
+            assertSame(request, mainQueue.pollFirst(3, 30_000L).request());
+            assertNull(mainQueue.pollFirst(3, 30_000L));
             assertEquals(1L, queueCapacity.globalQueueAndEngineSubQueueCount());
             verify(picker).prepare(request.ctx(), RoleType.PREFILL, "g");
         }
@@ -644,7 +877,7 @@ class MainQueueConsumerTest {
 
         assertEquals(Stage.CANCELLED, request.stage());
         assertNull(request.getWorkLoadEstimate());
-        assertNull(mainQueue.pollFirst());
+        assertNull(mainQueue.pollFirst(3, 30_000L));
         assertEquals(0L, queueCapacity.globalQueueAndEngineSubQueueCount());
     }
 
@@ -681,5 +914,26 @@ class MainQueueConsumerTest {
         verify(picker, times(2)).prepare(request.ctx(), RoleType.PREFILL, "g");
 
         assertSame(inputs, request.getWorkLoadEstimate());
+    }
+
+    @Test
+    void estimateTtlJitterSpreadsExpirationWithinConfiguredRange() {
+        double minFactor = Double.POSITIVE_INFINITY;
+        double maxFactor = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < 200; i++) {
+            var generated = RequestWorkLoadEstimateResult.success(inputs.cacheMatch(), inputs.candidates());
+            double factor = generated.ttlJitterFactor();
+            assertTrue(factor >= 0.85 && factor <= 1.15, "jitter factor out of ±15% range: " + factor);
+            minFactor = Math.min(minFactor, factor);
+            maxFactor = Math.max(maxFactor, factor);
+        }
+        assertTrue(maxFactor > minFactor, "generated estimates should spread TTL jitter factors");
+
+        long age27s = System.nanoTime() - TimeUnit.SECONDS.toNanos(27L);
+        var shorter = new RequestWorkLoadEstimateResult(inputs.cacheMatch(), inputs.candidates(), null, age27s, 0.85);
+        var longer = new RequestWorkLoadEstimateResult(inputs.cacheMatch(), inputs.candidates(), null, age27s, 1.15);
+        assertTrue(shorter.expired(30_000L));
+        assertFalse(longer.expired(30_000L));
+        assertTrue(longer.expired(20_000L));
     }
 }

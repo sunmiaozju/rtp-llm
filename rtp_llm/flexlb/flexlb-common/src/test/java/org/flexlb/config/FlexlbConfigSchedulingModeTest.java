@@ -170,6 +170,17 @@ class FlexlbConfigSchedulingModeTest {
     }
 
     @Test
+    void max_prepare_window_defaults_to_128_and_requires_positive_value() {
+        assertEquals(128, parse("QUEUE", "NON_BATCH_V2", "").getDispatcher().getMaxPrepareWindow());
+        assertEquals(32, parse("QUEUE", "NON_BATCH_V2", ",\"maxPrepareWindow\":32")
+                .getDispatcher().getMaxPrepareWindow());
+        for (int window : new int[]{0, -1}) {
+            assertThrows(ConfigValidationException.class,
+                    () -> parse("QUEUE", "NON_BATCH_V2", ",\"maxPrepareWindow\":" + window));
+        }
+    }
+
+    @Test
     void cache_match_result_ttl_defaults_to_30s_and_requires_positive_value() {
         assertEquals(30_000L, parse("QUEUE", "NON_BATCH_V2", "").getDispatcher().getCacheMatchResultTtlMs());
         assertEquals(500L, parse("QUEUE", "NON_BATCH_V2", ",\"cacheMatchResultTtlMs\":500").getDispatcher()

@@ -27,6 +27,10 @@ public final class DispatcherConfig {
     private int mainQueueConsumerThreads = Runtime.getRuntime().availableProcessors();
     private int requestPrepareThreads = 2 * Runtime.getRuntime().availableProcessors();
     private int requestPrepareMaxThreads = 1_000;
+    /**
+     * Maximum number of requests that can be preparing or holding a prepared estimate in MainQueue.
+     */
+    private int maxPrepareWindow = 128;
     private int maxInflightPerPrefillWorker = DEFAULT_MAX_INFLIGHT_PER_PREFILL_WORKER;
     /** Shared waiting capacity = endpoint count * in-flight limit * this multiplier. */
     private int prefillSubqueueLimitMultiplier = DEFAULT_PREFILL_SUBQUEUE_LIMIT_MULTIPLIER;
@@ -62,6 +66,9 @@ public final class DispatcherConfig {
         if (requestPrepareMaxThreads < requestPrepareThreads) {
             throw new ConfigValidationException("dispatcher.requestPrepareMaxThreads",
                     "must be greater than or equal to dispatcher.requestPrepareThreads");
+        }
+        if (maxPrepareWindow <= 0) {
+            throw new ConfigValidationException("dispatcher.maxPrepareWindow", "must be greater than zero");
         }
         if (maxInflightPerPrefillWorker <= 0) {
             throw new ConfigValidationException("dispatcher.maxInflightPerPrefillWorker",
